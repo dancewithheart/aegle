@@ -64,6 +64,15 @@ decideTransparency opaques def = runExceptT do
   unlessM (lift $ mayReturnSort def.defType) do
     throwError NoReturnSort
 
+keepLoneProjectionLike :: LoneProjectionLikeToLambda
+#if MIN_VERSION_Agda(2,9,0)
+keepLoneProjectionLike = KeepLoneProjectionLike
+#else
+keepLoneProjectionLike = ButLone
+
+type LoneProjectionLikeToLambda = ProjEliminator
+#endif
+
 localDefNames :: QName -> TCM [QName]
 localDefNames defName = do
   defs <- curDefs
@@ -91,7 +100,7 @@ mayReturnSort :: Type -> TCM Bool
 mayReturnSort typ = do
   TelV tel b <- telView typ
   addContext tel do
-    reduce b.unEl >>= elimView ButLone >>= \case
+    reduce b.unEl >>= elimView keepLoneProjectionLike >>= \case
       Sort {}; Var {} -> pure True
       Def {}; DontCare {}; Dummy {} -> pure False
       -- Not a type

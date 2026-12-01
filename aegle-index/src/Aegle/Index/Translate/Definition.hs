@@ -79,7 +79,13 @@ translateFunDef def = do
 bindingSite :: QName -> (TS.ModuleName, Int)
 bindingSite qname = (moduleName, position)
   where
-    range = qname.qnameName.nameBindingSite
+    -- Since Agda 2.9 the implicit constructor of a record without a
+    -- `constructor` directive has no binding site; use the record's instead.
+    range =
+      fromMaybe (impossible "bindingSite: no binding site")
+        $ find (isJust . rangeModule)
+        $ map nameBindingSite
+        $ qnameName qname : reverse (mnameToList (qnameModule qname))
     moduleName = translateTopLevelModuleName $ fromJust $ rangeModule range
     -- Ref: Agda.Interaction.Highlighting.HTML.Base.annotate
     position = fromIntegral $ posPos $ fromJust $ rStart range
