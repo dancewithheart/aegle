@@ -83,6 +83,21 @@ with synthesised code:
 stack build
 ```
 
+Alternatively, build with Cabal, GHC 9.14.1 and Agda 2.9.0 (see `cabal.project`):
+
+```sh
+cabal build exe:aegle
+cabal test all
+```
+
+Before running an uninstalled Cabal build, point the data-file lookup at the
+source tree:
+
+```sh
+export aegle_postgres_datadir=$PWD/aegle-postgres aegle_app_datadir=$PWD/aegle-app
+cabal run aegle -- index aegle_config.yaml
+```
+
 Nix builds are not supported yet.
 
 ### Index libraries
