@@ -27,7 +27,7 @@ translateScope scopeInfo = do
     def <- getConstInfo aname
     translateDefinition def
   libName <- translateLibName <$> lookupModuleOrigin scopeInfo._scopeCurrent
-  reexports <- forMaybe (collectReexportNames scopeInfo) \(cname, aname) -> do
+  reexports <- forMaybe (collectReexportNames scopeInfo) \(cname, aname) -> definitionStep aname do
     def <- getConstInfo aname
     ifNotM (isIndexableDefinition def) (pure Nothing) do
         exportAs <- translateConcreteQName libName cname
