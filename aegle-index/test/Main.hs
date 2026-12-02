@@ -7,6 +7,8 @@ import Aegle.Index qualified as Index
 import Aegle.Index.Dependencies
 import Control.Foldl qualified as Foldl
 import Data.IORef
+import Data.List (isInfixOf)
+import Data.Text qualified as T
 import Data.Set qualified as S
 import Agda.Interaction.Library (parseLibName)
 import Control.Exception (try)
@@ -138,6 +140,21 @@ tests = testGroup "Aegle.Index"
       let names = map (.name.name) (allDefinitions fragments)
       assertBool "useUnit should be indexed" $ "useUnit" `elem` names
       assertBool "Unit should be indexed" $ "Unit" `elem` names
+  , localOption (mkTimeout 60_000_000) $
+      testCase "large natural-number literals are not expanded" do
+        fixture <- getDataFileName "test/fixtures/literals"
+        fragments <-
+          Index.index (config fixture) silentLogger Index.silentReporter (Foldl.generalize (Foldl.premap DB.moduleContent Foldl.list))
+        let signature name =
+              [show d.signature | d <- allDefinitions fragments, d.name.name == name]
+        case signature "small" of
+          [sig] -> assertBool "3 is unary" $ T.count "suc" (T.pack sig) >= 3
+          sigs -> assertFailure $ "unexpected signatures: " <> show sigs
+        case signature "large" of
+          [sig] -> do
+            assertBool "8380415 is a constant" $ "8380415" `isInfixOf` sig
+            assertBool "the signature is small" $ length sig < 10_000
+          sigs -> assertFailure $ "unexpected signatures: " <> show (map (take 200) sigs)
   ]
   where
     config fixture = Index.Config [Index.LibraryConfig Index.None fixture] Nothing mempty
