@@ -10,6 +10,8 @@ module Aegle.Database.Backend.PostgreSQL
     DanglingExport (..),
     newDbReader,
     migrate,
+    ExportedItem (..),
+    exportItems,
   )
 where
 
@@ -416,6 +418,37 @@ loadDanglingExports =
         WHERE i.canonical_name = e.canonical_name
       )
     |]
+
+--------------------------------------------------------------------------------
+-- Export
+
+data ExportedItem = ExportedItem
+  { canonicalName :: QName,
+    kind :: DefKind,
+    signature :: Term,
+    originalSignature :: Term,
+    transparent :: Bool,
+    moduleName :: T.Text,
+    position :: Int,
+    sourceModule :: Maybe T.Text
+  }
+
+-- | All library items, in insertion order.
+exportItems :: Connection -> IO (V.Vector ExportedItem)
+exportItems conn = orThrow $ flip run conn $ statement () $ Statement sqlText mempty decoder True
+  where
+    sqlText =
+      "SELECT canonical_name, kind :: text, signature, original_signature, body IS NOT NULL, module_name, position, source_module FROM library_items ORDER BY id"
+    decoder = Decoders.rowVector do
+      canonicalName <- Decoders.column nonNullQNameDec
+      kind <- Decoders.column nonNullDefKindDec
+      signature <- Decoders.column nonNullTermDec
+      originalSignature <- Decoders.column nonNullTermDec
+      transparent <- Decoders.column (Decoders.nonNullable Decoders.bool)
+      moduleName <- Decoders.column (Decoders.nonNullable Decoders.text)
+      position <- Decoders.column (Decoders.nonNullable (fromIntegral <$> Decoders.int4))
+      sourceModule <- Decoders.column (Decoders.nullable Decoders.text)
+      pure ExportedItem {..}
 
 --------------------------------------------------------------------------------
 -- Read operation

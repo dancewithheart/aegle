@@ -2,6 +2,7 @@
 
 module Aegle.Cli (main) where
 
+import Aegle.Cli.Export qualified as Export
 import Aegle.Cli.Index qualified as Index
 import Aegle.Cli.Interactive qualified as Interactive
 import Aegle.Cli.Search qualified as Search
@@ -23,6 +24,7 @@ data Command
   | Search Search.Command
   | Interactive Interactive.Command
   | Serve Serve.Command
+  | Export Export.Command
 
 instance HasParser Command where
   settingsParser =
@@ -30,7 +32,8 @@ instance HasParser Command where
       [ index,
         search,
         interactive,
-        serve
+        serve,
+        export
       ]
     where
       index = command "index" "Index Agda libraries" do
@@ -60,6 +63,10 @@ instance HasParser Command where
       interactive = command "interactive" "Interactive search shell" do
         connSetting <- connectionSetting
         pure $ Interactive Interactive.Command {..}
+
+      export = command "export" "Print indexed declarations as JSON lines" do
+        connSetting <- connectionSetting
+        pure $ Export Export.Command {..}
 
       serve = command "serve" "Run web server" do
         poolConfig <- poolConfig
@@ -112,3 +119,4 @@ main = do
     Search cmd -> Search.search cmd
     Interactive cmd -> Interactive.interactive cmd
     Serve cmd -> Serve.serve cmd
+    Export cmd -> Export.export cmd

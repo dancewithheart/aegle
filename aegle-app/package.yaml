@@ -96,6 +96,7 @@ library:
     - aegle-postgres
     - aegle-search
     - aeson
+    - bytestring
     - containers
     - deriving-aeson
     - directory

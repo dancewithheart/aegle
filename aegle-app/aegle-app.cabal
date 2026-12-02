@@ -46,6 +46,7 @@ flag llvm
 library
   exposed-modules:
       Aegle.Cli
+      Aegle.Cli.Export
       Aegle.Cli.Heartbeat
       Aegle.Cli.Index
       Aegle.Cli.Interactive
@@ -88,6 +89,7 @@ library
     , aegle-search
     , aeson
     , base >=4.7 && <5
+    , bytestring
     , containers
     , deriving-aeson
     , directory
