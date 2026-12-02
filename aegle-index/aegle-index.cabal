@@ -19,9 +19,13 @@ build-type:     Simple
 data-files:
     test/fixtures/dependency-base/dependency-base.agda-lib
     test/fixtures/dependency-user/dependency-user.agda-lib
+    test/fixtures/duplicate-a/duplicate-a.agda-lib
+    test/fixtures/duplicate-b/duplicate-b.agda-lib
     test/fixtures/reexports/reexports.agda-lib
     test/fixtures/dependency-base/src/Base.agda
     test/fixtures/dependency-user/src/User.agda
+    test/fixtures/duplicate-a/src/Shared.agda
+    test/fixtures/duplicate-b/src/Shared.agda
     test/fixtures/reexports/src/Reexports.agda
 
 source-repository head

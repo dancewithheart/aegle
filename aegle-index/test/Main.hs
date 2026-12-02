@@ -58,6 +58,19 @@ tests = testGroup "Aegle.Index"
           missing
             @?= [MissingDependency (parseLibName "dependency-user") (parseLibName "dependency-base")]
         Right n -> assertFailure $ "indexing succeeded with " <> show n <> " fragments"
+  , testCase "libraries that define the same module are rejected" do
+      as <- getDataFileName "test/fixtures/duplicate-a"
+      bs <- getDataFileName "test/fixtures/duplicate-b"
+      result <-
+        try @DuplicateModules $
+          Index.index
+            (Index.Config [Index.LibraryConfig Index.None p | p <- [as, bs]])
+            silentLogger
+            (Foldl.generalize Foldl.length)
+      case result of
+        Left (DuplicateModules dups) ->
+          dups @?= [("Shared", [parseLibName "duplicate-a", parseLibName "duplicate-b"])]
+        Right n -> assertFailure $ "indexing succeeded with " <> show n <> " fragments"
   , testCase "configured dependencies are indexed" do
       base <- getDataFileName "test/fixtures/dependency-base"
       user <- getDataFileName "test/fixtures/dependency-user"
