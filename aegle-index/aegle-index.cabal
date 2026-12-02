@@ -17,7 +17,9 @@ copyright:      2016 András Kovács, 2025 Satoshi Takimoto
 license:        BSD-3-Clause
 build-type:     Simple
 data-files:
+    test/fixtures/expensive/expensive.agda-lib
     test/fixtures/reexports/reexports.agda-lib
+    test/fixtures/expensive/src/Expensive.agda
     test/fixtures/reexports/src/Reexports.agda
 
 source-repository head

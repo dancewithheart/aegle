@@ -47,8 +47,10 @@ import System.FilePath.Find qualified as Find
 --------------------------------------------------------------------------------
 -- Config
 
-newtype Config = Config
-  { libraryConfigs :: [LibraryConfig]
+data Config = Config
+  { libraryConfigs :: [LibraryConfig],
+    -- | Time limit for translating one definition, in seconds
+    definitionTimeout :: Maybe Double
   }
 
 data LibraryConfig = LibraryConfig
@@ -79,8 +81,7 @@ index Config {..} logger reporter builder = do
   builder <-
     foldM
       ( \builder libConfig -> foldLibrarySources reporter Translate libConfig.path \library -> do
-          let onDefinition name secs =
-                reporter $ Event library Translate $ DefinitionTranslated name secs
+          let reportStep = reporter . Event library Translate
               config = Transl.Config {..}
           Foldl.premapM (translate config) do
             Foldl.hoists liftIO (Foldl.duplicateM builder)

@@ -30,7 +30,9 @@ import Aegle.Index.Failure (withDefinitionContext)
 import Agda.Syntax.Common.Pretty (prettyShow)
 import Data.Set qualified as S
 import Data.Text qualified as T
+import Aegle.Index.Progress
 import GHC.Clock (getMonotonicTime)
+import System.Timeout (timeout)
 
 --------------------------------------------------------------------------------
 -- Monad for translation
@@ -46,8 +48,10 @@ data Env = Env
     transparentDefs :: S.Set QName,
     -- | Module origins
     moduleOrigins :: [(ModuleName, LibName)],
-    -- | Called with the name and translation time of every definition
-    onDefinition :: T.Text -> Double -> IO ()
+    -- | Called with the definition-level progress steps
+    reportStep :: Step -> IO (),
+    -- | Time limit for translating one definition, in seconds
+    definitionTimeout :: Maybe Double
   }
 
 data Config = Config
@@ -55,8 +59,10 @@ data Config = Config
     transparentDefs :: S.Set QName,
     -- | Module origins
     moduleOrigins :: [(ModuleName, LibName)],
-    -- | Called with the name and translation time of every definition
-    onDefinition :: T.Text -> Double -> IO ()
+    -- | Called with the definition-level progress steps
+    reportStep :: Step -> IO (),
+    -- | Time limit for translating one definition, in seconds
+    definitionTimeout :: Maybe Double
   }
 
 runTransl :: Config -> Transl a -> TCM a
@@ -113,14 +119,36 @@ lookupModuleOrigin m = asks \env ->
       env.moduleOrigins
 
 -- | Translate one definition: time it, report it and annotate failures.
-definitionStep :: QName -> Transl a -> Transl a
-definitionStep name m = do
-  report <- asks (.onDefinition)
+--
+-- With a time limit, a translation that exceeds it is retried with all
+-- definitions, including this one, opaque, so that the definition stays
+-- searchable; if that also exceeds the limit, the definition is skipped. The limit is enforced by an
+-- asynchronous exception. Translation only reads Agda's state and changes its
+-- environment locally, so interrupting it leaves the state consistent.
+definitionStep :: QName -> Transl (Maybe a) -> Transl (Maybe a)
+definitionStep qname m = do
+  Env {reportStep, definitionTimeout} <- ask
+  let name = T.pack (prettyShow qname)
+      run = mapReaderT (withDefinitionContext qname)
+      limited act = case definitionTimeout of
+        Nothing -> Just <$> run act
+        Just secs -> mapReaderT (timeoutTCM (round (secs * 1e6))) (run act)
   start <- liftIO getMonotonicTime
-  result <- mapReaderT (withDefinitionContext name) m
+  result <-
+    limited m >>= \case
+      Just result -> pure result
+      Nothing -> do
+        liftIO $ reportStep $ DefinitionTimedOut name
+        limited (withAllDefsOpaque m) >>= \case
+          Just result -> pure result
+          Nothing -> Nothing <$ liftIO (reportStep $ DefinitionSkipped name)
   end <- liftIO getMonotonicTime
-  liftIO $ report (T.pack (prettyShow name)) (end - start)
+  liftIO $ reportStep $ DefinitionTranslated name (end - start)
   pure result
+
+-- | Run a type-checking action with a time limit in microseconds.
+timeoutTCM :: Int -> TCM a -> TCM (Maybe a)
+timeoutTCM us m = TCM \r e -> timeout us (unTCM m r e)
 
 --------------------------------------------------------------------------------
 -- Erase level/size

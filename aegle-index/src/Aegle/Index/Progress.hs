@@ -38,6 +38,12 @@ data Step
     ModuleFinished Int Int FilePath Double
   | -- | Qualified name, seconds. Emitted in the 'Translate' phase only.
     DefinitionTranslated T.Text Double
+  | -- | The translation exceeded the time limit; it is retried with all
+    -- definitions opaque.
+    DefinitionTimedOut T.Text
+  | -- | The opaque translation also exceeded the time limit; the definition
+    -- is not indexed.
+    DefinitionSkipped T.Text
   | -- | Number of source files, seconds.
     LibraryFinished Int Double
   deriving stock (Eq, Show, Generic)
@@ -59,6 +65,8 @@ renderEvent Event {..} =
     ModuleStarted i n path -> ["start", position i n, T.pack path]
     ModuleFinished i n path secs -> ["done", position i n, T.pack path, seconds secs]
     DefinitionTranslated name secs -> ["definition", name, seconds secs]
+    DefinitionTimedOut name -> ["timeout", name, "(retrying with all definitions opaque)"]
+    DefinitionSkipped name -> ["skipped", name, "(opaque translation also timed out)"]
     LibraryFinished n secs -> ["done", count n "files", seconds secs]
   where
     position i n = T.pack (show i) <> "/" <> T.pack (show n)

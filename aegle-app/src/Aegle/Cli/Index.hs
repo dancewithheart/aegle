@@ -36,6 +36,7 @@ data Command = Command
     configFile :: FilePath,
     enableStatistics :: Bool,
     heartbeat :: Double,
+    definitionTimeout :: Maybe Double,
     logDefinitionTimes :: Bool
   }
 
@@ -43,7 +44,7 @@ data Command = Command
 
 index :: Command -> IO ()
 index Command {..} = do
-  config <- loadConfigFile configFile
+  config <- (\c -> c {Index.definitionTimeout = definitionTimeout}) <$> loadConfigFile configFile
   withIndexLogger \logger -> do
     logReporter <- progressReporter logger logDefinitionTimes
     let emitHeartbeat msg = do
@@ -89,6 +90,12 @@ progressReporter logger logDefinitionTimes = do
       Index.LibraryFinished {} -> do
         logger ! #logName "progress" $ msg
         logger ! defaults $ msg
+      Index.DefinitionTimedOut {} -> do
+        logger ! #logName "progress" $ msg
+        logger ! defaults $ msg
+      Index.DefinitionSkipped {} -> do
+        logger ! #logName "progress" $ msg
+        logger ! defaults $ msg
       _ -> logger ! #logName "progress" $ msg
 
 --------------------------------------------------------------------------------
@@ -130,6 +137,7 @@ loadConfigFile configFile = do
                 (None, _) -> Index.None
                 (Auto, exc) -> Index.AllExcept $ fold exc
           Index.LibraryConfig {..}
+  let definitionTimeout = Nothing
   pure Index.Config {..}
 
 resolvePath :: FilePath -> FilePath -> FilePath

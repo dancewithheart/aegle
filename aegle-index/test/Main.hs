@@ -64,9 +64,33 @@ tests = testGroup "Aegle.Index"
         any isDefinition (steps "reexports-test" Index.Translate)
       assertBool "no definition events in the collect phase" $
         not $ any isDefinition (steps "reexports-test" Index.Collect)
+  , localOption (mkTimeout 120_000_000) $
+      testCase "definitions exceeding the time limit are translated opaquely" do
+        fixture <- getDataFileName "test/fixtures/expensive"
+        events <- newIORef []
+        fragments <-
+          Index.index
+            (Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture] (Just 0.5))
+            silentLogger
+            (\e -> modifyIORef events (e :))
+            (Foldl.generalize Foldl.list)
+        events <- readIORef events
+
+        let timedOut = [name | Index.DefinitionTimedOut name <- map (.step) events]
+            skipped = [name | Index.DefinitionSkipped name <- map (.step) events]
+            body name = [isJust d.body | d <- allDefinitions fragments, d.name.name == name]
+
+        assertBool "D28 should time out" $ "Expensive.D28" `elem` timedOut
+        assertBool "D1 should not time out" $ "Expensive.D1" `notElem` timedOut
+        skipped @?= []
+        -- D28 stays searchable, as an opaque definition
+        body "D28" @?= [False]
+        body "D1" @?= [True]
+        -- interrupted translations do not affect later ones
+        body "After" @?= [True]
   ]
   where
-    config fixture = Index.Config [Index.LibraryConfig Index.None fixture]
+    config fixture = Index.Config [Index.LibraryConfig Index.None fixture] Nothing
 
     silentLogger :: Index.Logger
     silentLogger _ _ = pure ()
