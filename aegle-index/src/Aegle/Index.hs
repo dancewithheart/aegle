@@ -9,13 +9,16 @@ module Aegle.Index
     module Aegle.Index.Progress,
     IndexFailure (..),
     agdaVersion,
+    indexFormatVersion,
   )
 where
 
+import Aegle.Core.Name qualified as Core
 import Aegle.Database.Backend qualified as TS
 import Aegle.Index.Failure
 import Aegle.Index.Progress
 import Aegle.Index.Translate (runTransl)
+import Aegle.Index.Translate.Name (translateTopLevelModuleName)
 import Aegle.Index.Translate qualified as Transl
 import Aegle.Index.Translate.Scope
 import Aegle.Index.TransparentDefs
@@ -35,6 +38,7 @@ import Agda.Utils.Impossible (__IMPOSSIBLE__)
 import Agda.Utils.Maybe (ifJustM)
 import Agda.Version qualified
 import Control.Foldl qualified as Foldl
+import Data.Map.Strict qualified as M
 import Data.Set qualified as S
 import Data.Text qualified as T
 import Prettyprinter qualified as P
@@ -50,13 +54,18 @@ import System.FilePath.Find qualified as Find
 data Config = Config
   { libraryConfigs :: [LibraryConfig],
     -- | Time limit for translating one definition, in seconds
-    definitionTimeout :: Maybe Double
+    definitionTimeout :: Maybe Double,
+    -- | Modules already indexed, with their fingerprints. They are not
+    -- translated again if their fingerprint is unchanged.
+    indexedModules :: M.Map TS.SourceModule T.Text
   }
+  deriving stock (Show)
 
 data LibraryConfig = LibraryConfig
   { transparentDefPolicy :: TransparentDefPolicy,
     path :: FilePath
   }
+  deriving stock (Show)
 
 --------------------------------------------------------------------------------
 -- Logger
@@ -83,7 +92,7 @@ index Config {..} logger reporter builder = do
       ( \builder libConfig -> foldLibrarySources reporter Translate libConfig.path \library -> do
           let reportStep = reporter . Event library Translate
               config = Transl.Config {..}
-          Foldl.premapM (translate config) do
+          Foldl.premapM (translate config indexedModules library) do
             Foldl.hoists liftIO (Foldl.duplicateM builder)
       )
       builder
@@ -183,12 +192,42 @@ decideAllTransparency logger opaques src = withModuleInfo src \modInfo -> do
 --------------------------------------------------------------------------------
 -- Translation
 
-translate :: Transl.Config -> Source -> TCM TS.LibraryFragment
-translate config src = withModuleInfo src \modInfo -> do
-  -- cubical is not yet supported
-  ifJustM (useTC (stPragmaOptions . lensOptCubical)) (\_ -> pure mempty) do
-    runTransl config do
-      translateScope modInfo.miInterface.iInsideScope
+-- | Translate a module unless it is already indexed with the same fingerprint.
+translate ::
+  Transl.Config ->
+  M.Map TS.SourceModule T.Text ->
+  -- | Library name
+  T.Text ->
+  Source ->
+  TCM TS.ModuleFragment
+translate config indexed library src = withModuleInfo src \modInfo -> runTransl config do
+  let iface = modInfo.miInterface
+      fingerprint = moduleFingerprint iface
+      source =
+        TS.SourceModule (Core.LibName library) (translateTopLevelModuleName iface.iTopLevelModuleName)
+  content <-
+    if M.lookup source indexed == Just fingerprint
+      then pure Nothing
+      else -- cubical is not yet supported
+        ifJustM (useTC (stPragmaOptions . lensOptCubical)) (\_ -> pure $ Just mempty) do
+          Just <$> translateScope iface.iInsideScope
+  pure TS.ModuleFragment {..}
+
+-- | Version of the translation. Increase it whenever a change to Aegle can
+-- change the database content produced for an unchanged module.
+indexFormatVersion :: Int
+indexFormatVersion = 1
+
+-- | Agda's full interface hash covers the module source and, transitively,
+-- the hashes of all imported modules.
+moduleFingerprint :: Interface -> T.Text
+moduleFingerprint iface =
+  T.intercalate
+    ";"
+    [ "format " <> T.pack (show indexFormatVersion),
+      "agda " <> T.pack agdaVersion,
+      "interface " <> T.pack (show (iFullHash iface))
+    ]
 
 --------------------------------------------------------------------------------
 -- Utils

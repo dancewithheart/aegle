@@ -9,6 +9,8 @@ copyright: 2016 András Kovács, 2025 Satoshi Takimoto
 data-files:
   - static/style.css
   - static/script.js
+  - test/fixtures/*/*.agda-lib
+  - test/fixtures/*/src/*.agda
 
 synopsis: Type-based library search for Agda
 category: Language
@@ -116,6 +118,23 @@ library:
     - wai-extra
     - warp
     - yaml
+
+tests:
+  aegle-app-test:
+    main: Main.hs
+    source-dirs: test
+    dependencies:
+      - aegle-app
+      - aegle-core
+      - aegle-index
+      - aegle-postgres
+      - directory
+      - filepath
+      - foldl
+      - hasql
+      - tasty
+      - tasty-hunit
+      - text
 
 executables:
   aegle:

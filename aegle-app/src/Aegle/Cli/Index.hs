@@ -6,6 +6,7 @@ where
 
 import Aegle.Cli.Heartbeat
 import Aegle.Cli.LogFiles
+import Aegle.Database.Backend (ModuleFragment (..), moduleContent)
 import Aegle.Database.Backend.PostgreSQL
 import Aegle.Index qualified as Index
 import Aegle.Index.Statistics
@@ -37,6 +38,7 @@ data Command = Command
     enableStatistics :: Bool,
     heartbeat :: Double,
     definitionTimeout :: Maybe Double,
+    resume :: Bool,
     logDefinitionTimes :: Bool
   }
 
@@ -55,19 +57,30 @@ index Command {..} = do
       logger ! #logName "progress" $ "Aegle embeds Agda" <+> pretty Index.agdaVersion
       let statsBuilder =
             if enableStatistics
-              then Just <$> Foldl.generalize statisticsBuilder
+              then Just <$> Foldl.generalize (Foldl.premap moduleContent statisticsBuilder)
               else pure Nothing
+          skippedModules = Foldl.generalize $ Foldl.prefilter (isNothing . (.content)) Foldl.length
           logFailure (failure :: Index.IndexFailure) = do
             logger ! #logName "progress" $ pretty (displayException failure)
             throwIO failure
 
-      (health, stats) <- handle logFailure $ withConnect connSetting \conn -> do
+      (health, stats, skipped) <- handle logFailure $ withConnect connSetting \conn -> do
         migrate conn
-        Index.index config logger reporter do
-          liftA2 (,) (newDbBuilder conn) statsBuilder
+        indexedModules <-
+          prepareBuild conn (if resume then Resume else Fresh) (indexSettings config)
+        Index.index config {Index.indexedModules} logger reporter do
+          (,,) <$> newDbBuilder conn <*> statsBuilder <*> skippedModules
 
+      when resume do
+        logger ! defaults $ "Skipped" <+> pretty skipped <+> "modules that were already indexed"
       logHealth logger health
       traverse_ (JSON.encodeFile "stats.json") stats
+
+-- | Everything besides module fingerprints that determines the database
+-- content. Resuming requires it to be unchanged.
+indexSettings :: Index.Config -> T.Text
+indexSettings config =
+  T.pack $ show (Index.indexFormatVersion, Index.agdaVersion, config {Index.indexedModules = mempty})
 
 -- | Write every event to @progress.log@, prefixed with the elapsed time, and
 -- library boundaries to stderr. Definition timings go to @definitions.log@
@@ -138,6 +151,7 @@ loadConfigFile configFile = do
                 (Auto, exc) -> Index.AllExcept $ fold exc
           Index.LibraryConfig {..}
   let definitionTimeout = Nothing
+      indexedModules = mempty
   pure Index.Config {..}
 
 resolvePath :: FilePath -> FilePath -> FilePath

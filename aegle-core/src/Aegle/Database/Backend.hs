@@ -8,6 +8,9 @@ module Aegle.Database.Backend
     Definition (..),
     Export (..),
     LibraryFragment (..),
+    SourceModule (..),
+    ModuleFragment (..),
+    moduleContent,
     DbBuilder,
   )
 where
@@ -57,9 +60,31 @@ data LibraryFragment = LibraryFragment
   deriving stock (Show, Generic)
   deriving (Semigroup, Monoid) via Generically LibraryFragment
 
--- | Build database by consuming library fragments.
+-- | A top-level source module of a library.
+data SourceModule = SourceModule
+  { library :: LibName,
+    moduleName :: ModuleName
+  }
+  deriving stock (Eq, Ord, Show, Generic)
+
+-- | The indexing result for one source module.
+data ModuleFragment = ModuleFragment
+  { source :: SourceModule,
+    -- | Changes whenever the module, one of its transitive imports or the
+    -- index format changes. See "Aegle.Index".
+    fingerprint :: T.Text,
+    -- | 'Nothing' if the module was skipped because it is already indexed
+    -- with this fingerprint.
+    content :: Maybe LibraryFragment
+  }
+  deriving stock (Show, Generic)
+
+moduleContent :: ModuleFragment -> LibraryFragment
+moduleContent = fold . (.content)
+
+-- | Build database by consuming module fragments.
 -- Note that exports in earlier fragments may refer to canonical names defined in later ones.
-type DbBuilder m = Foldl.FoldM m LibraryFragment
+type DbBuilder m = Foldl.FoldM m ModuleFragment
 
 --------------------------------------------------------------------------------
 -- Read operation

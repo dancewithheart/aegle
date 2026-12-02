@@ -2,7 +2,10 @@
 {-# LANGUAGE QuasiQuotes #-}
 
 module Aegle.Database.Backend.PostgreSQL
-  ( newDbBuilder,
+  ( BuildMode (..),
+    SettingsChanged (..),
+    prepareBuild,
+    newDbBuilder,
     HealthCheck (..),
     DanglingExport (..),
     newDbReader,
@@ -20,6 +23,7 @@ import Data.ByteString qualified as BS
 import Data.Int
 import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as M
+import Data.Set qualified as S
 import Data.Text qualified as T
 import Data.Vector qualified as V
 import Flat
@@ -34,6 +38,7 @@ import Hasql.Pipeline qualified as Pipeline
 import Hasql.Session
 import Hasql.Statement
 import Hasql.TH
+import Hasql.Transaction qualified as Tx
 import Hasql.Transaction.Sessions
 import Paths_aegle_postgres
 import System.FilePath
@@ -165,17 +170,87 @@ nonNullResultHeadTagEnc = Encoders.nonNullable $ encodeResultHeadTag >$< Encoder
 --------------------------------------------------------------------------------
 -- Build operation
 
+-- | 'Fresh' discards the database content. 'Resume' keeps every module whose
+-- indexing completed, provided the settings are unchanged.
+data BuildMode = Fresh | Resume
+  deriving stock (Eq, Show)
+
+-- | Resuming was requested, but the database was built with other settings
+-- (or by a version of Aegle that did not record them).
+newtype SettingsChanged = SettingsChanged (Maybe T.Text)
+  deriving stock (Show)
+
+instance Exception SettingsChanged where
+  displayException (SettingsChanged stored) =
+    unlines
+      [ "Cannot resume: the database was built with different index settings.",
+        "Stored settings: " <> maybe "(none)" T.unpack stored,
+        "Run without --resume to rebuild the index."
+      ]
+
+-- | Prepare the database and return the completely indexed modules with
+-- their fingerprints. @settings@ describes everything besides module
+-- fingerprints that affects the database content.
+prepareBuild :: Connection -> BuildMode -> T.Text -> IO (M.Map SourceModule T.Text)
+prepareBuild conn mode settings = case mode of
+  Fresh -> orThrow $ flip run conn $ transactionNoRetry ReadCommitted Write do
+    Tx.sql "TRUNCATE library_items, exports, indexed_modules RESTART IDENTITY;"
+    Tx.statement settings storeSettings
+    pure mempty
+  Resume -> do
+    stored <- orThrow $ flip run conn $ statement () loadSettings
+    unless (stored == Just settings) do
+      throwIO $ SettingsChanged stored
+    orThrow $ flip run conn $ statement () loadIndexedModules
+
+storeSettings :: Statement T.Text ()
+storeSettings =
+  [resultlessStatement|
+    INSERT INTO index_settings (settings) VALUES ($1 :: text)
+    ON CONFLICT (id) DO UPDATE SET settings = EXCLUDED.settings
+  |]
+
+loadSettings :: Statement () (Maybe T.Text)
+loadSettings =
+  [maybeStatement|
+    SELECT settings :: text FROM index_settings
+  |]
+
+loadIndexedModules :: Statement () (M.Map SourceModule T.Text)
+loadIndexedModules =
+  refineResult
+    (fmap M.fromList . traverse (bitraverse decodeSourceModule pure) . V.toList)
+    [vectorStatement|
+      SELECT source_module :: text, fingerprint :: text FROM indexed_modules
+    |]
+
+encodeSourceModule :: SourceModule -> T.Text
+encodeSourceModule (SourceModule l m) = coerce l <> ";" <> coerce m
+
+decodeSourceModule :: T.Text -> Either T.Text SourceModule
+decodeSourceModule txt = case T.breakOn ";" txt of
+  (l, m) | not (T.null l), Just (_, m) <- T.uncons m, not (T.null m) ->
+    pure $ SourceModule (coerce l) (coerce m)
+  _ -> throwError $ "Bad source module: " <> txt
+
+-- | Each module is written in one transaction together with its completion
+-- record, replacing rows from an earlier indexing of the same module. Modules
+-- not seen in this run are deleted at the end.
 newDbBuilder :: Connection -> DbBuilder IO HealthCheck
-newDbBuilder conn = Foldl.FoldM step begin done
+newDbBuilder conn = Foldl.FoldM step (pure S.empty) done
   where
-    begin = orThrow $ flip run conn do
-      sql "TRUNCATE library_items, exports RESTART IDENTITY;"
+    step seen ModuleFragment {..} = do
+      let key = encodeSourceModule source
+      for_ content \LibraryFragment {..} ->
+        orThrow $ flip run conn $ transaction ReadCommitted Write do
+          Tx.statement key deleteModule
+          Tx.statement (key, definitions) insertManyDefinitions
+          Tx.statement (key, exports) insertManyExports
+          Tx.statement (key, fingerprint) recordIndexedModule
+      pure $! S.insert key seen
 
-    step () LibraryFragment {..} = orThrow $ flip run conn $ pipeline do
-      Pipeline.statement definitions insertManyDefinitions
-        *> Pipeline.statement exports insertManyExports
-
-    done () = orThrow $ flip run conn do
+    done seen = orThrow $ flip run conn do
+      statement (V.fromList (S.toList seen)) deleteOtherModules
       sql
         """
         REFRESH MATERIALIZED VIEW exports_unqual;
@@ -183,8 +258,39 @@ newDbBuilder conn = Foldl.FoldM step begin done
         """
       healthCheck
 
-insertManyDefinitions :: Statement [Definition] ()
-insertManyDefinitions = lmap encodeDefinitions do
+deleteModule :: Statement T.Text ()
+deleteModule =
+  [resultlessStatement|
+    WITH
+      i AS (DELETE FROM library_items WHERE source_module = $1 :: text),
+      e AS (DELETE FROM exports WHERE source_module = $1 :: text)
+    DELETE FROM indexed_modules WHERE source_module = $1 :: text
+  |]
+
+-- | Delete everything from modules outside the given set, including rows
+-- without a source module.
+deleteOtherModules :: Statement (V.Vector T.Text) ()
+deleteOtherModules =
+  [resultlessStatement|
+    WITH
+      i AS (
+        DELETE FROM library_items
+        WHERE source_module IS NULL OR NOT (source_module = ANY ($1 :: text[]))),
+      e AS (
+        DELETE FROM exports
+        WHERE source_module IS NULL OR NOT (source_module = ANY ($1 :: text[])))
+    DELETE FROM indexed_modules WHERE NOT (source_module = ANY ($1 :: text[]))
+  |]
+
+recordIndexedModule :: Statement (T.Text, T.Text) ()
+recordIndexedModule =
+  [resultlessStatement|
+    INSERT INTO indexed_modules (source_module, fingerprint)
+    VALUES ($1 :: text, $2 :: text)
+  |]
+
+insertManyDefinitions :: Statement (T.Text, [Definition]) ()
+insertManyDefinitions = lmap (\(key, defs) -> unzip13 key (encodeDefinitions defs)) do
   [resultlessStatement|
     INSERT INTO library_items
       ( canonical_name
@@ -198,8 +304,9 @@ insertManyDefinitions = lmap encodeDefinitions do
       , result_head
       , result_head_top
       , module_name
-      , position )
-    SELECT * FROM UNNEST
+      , position
+      , source_module )
+    SELECT *, $13 :: text FROM UNNEST
       ( $1 :: text[]
       , $2 :: text[] :: kind[]
       , $3 :: bytea[]
@@ -215,6 +322,7 @@ insertManyDefinitions = lmap encodeDefinitions do
   |]
   where
     encodeDefinitions = unzip12 . V.map (adapt . encodeDefinition) . V.fromList
+    unzip13 key (a, b, c, d, e, f, g, h, i, j, k, l) = (a, b, c, d, e, f, g, h, i, j, k, l, key)
     adapt DbLibraryItemRow {..} =
       ( canonicalName,
         kind,
@@ -230,15 +338,16 @@ insertManyDefinitions = lmap encodeDefinitions do
         position
       )
 
-insertManyExports :: Statement [Export] ()
-insertManyExports = lmap encodeExports do
+insertManyExports :: Statement (T.Text, [Export]) ()
+insertManyExports = lmap (\(key, exports) -> with key (encodeExports exports)) do
   [resultlessStatement|
     INSERT INTO exports
       ( canonical_name
       , export_as_qual
       , export_as_qual_
-      , export_as_unqual )
-    SELECT * FROM UNNEST
+      , export_as_unqual
+      , source_module )
+    SELECT *, $5 :: text FROM UNNEST
       ( $1 :: text[]
       , $2 :: text[]
       , $3 :: text[]
@@ -246,6 +355,7 @@ insertManyExports = lmap encodeExports do
   |]
   where
     encodeExports = V.unzip4 . V.map (adapt . encodeExport) . V.fromList
+    with key (a, b, c, d) = (a, b, c, d, key)
     adapt DbExportRow {..} =
       ( canonicalName,
         exportAsQual,

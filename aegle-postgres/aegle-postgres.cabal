@@ -18,6 +18,7 @@ license:        BSD-3-Clause
 build-type:     Simple
 data-files:
     migration/202603071213_init.sql
+    migration/202612020000_resumable_indexing.sql
 
 source-repository head
   type: git

@@ -19,7 +19,7 @@ tests = testGroup "Aegle.Index"
   [ testCase "reexports refer to indexed definitions" do
       fixture <- getDataFileName "test/fixtures/reexports"
       fragments <-
-        Index.index (config fixture) silentLogger Index.silentReporter (Foldl.generalize Foldl.list)
+        Index.index (config fixture) silentLogger Index.silentReporter (Foldl.generalize (Foldl.premap DB.moduleContent Foldl.list))
 
       let definitions = allDefinitions fragments
           exports = exportsFrom "Reexports" fragments
@@ -70,10 +70,10 @@ tests = testGroup "Aegle.Index"
         events <- newIORef []
         fragments <-
           Index.index
-            (Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture] (Just 0.5))
+            (Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture] (Just 0.5) mempty)
             silentLogger
             (\e -> modifyIORef events (e :))
-            (Foldl.generalize Foldl.list)
+            (Foldl.generalize (Foldl.premap DB.moduleContent Foldl.list))
         events <- readIORef events
 
         let timedOut = [name | Index.DefinitionTimedOut name <- map (.step) events]
@@ -90,7 +90,7 @@ tests = testGroup "Aegle.Index"
         body "After" @?= [True]
   ]
   where
-    config fixture = Index.Config [Index.LibraryConfig Index.None fixture] Nothing
+    config fixture = Index.Config [Index.LibraryConfig Index.None fixture] Nothing mempty
 
     silentLogger :: Index.Logger
     silentLogger _ _ = pure ()

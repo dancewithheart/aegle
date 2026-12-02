@@ -114,6 +114,15 @@ module in progress, throughput, resident memory and GHC heap statistics.
 To stop with a heap-overflow error instead of exhausting system memory, limit
 the heap, e.g. `aegle index aegle_config.yaml +RTS -M16g -RTS`.
 
+Each module is stored in its own transaction together with a fingerprint of
+its Agda interface, which covers its transitive imports. After an interrupted
+run, `aegle index --resume aegle_config.yaml` keeps the completed modules and
+indexes only missing or changed ones. Resuming requires the same configuration
+and Aegle version; otherwise run without `--resume` to rebuild the index.
+
+The PostgreSQL integration tests run only if `AEGLE_TEST_DATABASE_URL` is set;
+they overwrite that database.
+
 ### Search from the CLI
 
 ```sh
