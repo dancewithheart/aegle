@@ -4,15 +4,29 @@ import Aegle.Prelude
 import Aegle.Core.Name qualified as TS
 import Aegle.Database.Backend qualified as DB
 import Aegle.Index qualified as Index
+import Aegle.Index.Dependencies
 import Control.Foldl qualified as Foldl
 import Data.IORef
 import Data.Set qualified as S
+import Agda.Interaction.Library (parseLibName)
+import Control.Exception (try)
 import Paths_aegle_index (getDataFileName)
+import System.Directory
+import System.Environment (setEnv)
+import System.FilePath
 import Test.Tasty
 import Test.Tasty.HUnit
 
 main :: IO ()
-main = defaultMain tests
+main = do
+  -- Isolate the tests from the user's Agda configuration. The libraries file
+  -- lets Agda resolve `depend: dependency-base`.
+  agdaDir <- (</> "aegle-index-test-agda") <$> getTemporaryDirectory
+  createDirectoryIfMissing True agdaDir
+  base <- getDataFileName "test/fixtures/dependency-base/dependency-base.agda-lib"
+  writeFile (agdaDir </> "libraries") (base <> "\n")
+  setEnv "AGDA_DIR" agdaDir
+  defaultMain tests
 
 tests :: TestTree
 tests = testGroup "Aegle.Index"
@@ -102,6 +116,28 @@ tests = testGroup "Aegle.Index"
         transparent "iterate" @?= [False]
         -- terminating aliases remain transparent
         transparent "Pred" @?= [True]
+  , testCase "unconfigured dependencies are reported before indexing" do
+      user <- getDataFileName "test/fixtures/dependency-user"
+      result <-
+        try @MissingDependencies $
+          Index.index (config user) silentLogger Index.silentReporter (Foldl.generalize Foldl.length)
+      case result of
+        Left (MissingDependencies missing) ->
+          missing
+            @?= [MissingDependency (parseLibName "dependency-user") (parseLibName "dependency-base")]
+        Right n -> assertFailure $ "indexing succeeded with " <> show n <> " fragments"
+  , testCase "configured dependencies are indexed" do
+      base <- getDataFileName "test/fixtures/dependency-base"
+      user <- getDataFileName "test/fixtures/dependency-user"
+      fragments <-
+        Index.index
+          (Index.Config [Index.LibraryConfig Index.None p | p <- [base, user]] Nothing mempty)
+          silentLogger
+          Index.silentReporter
+          (Foldl.generalize (Foldl.premap DB.moduleContent Foldl.list))
+      let names = map (.name.name) (allDefinitions fragments)
+      assertBool "useUnit should be indexed" $ "useUnit" `elem` names
+      assertBool "Unit should be indexed" $ "Unit" `elem` names
   ]
   where
     config fixture = Index.Config [Index.LibraryConfig Index.None fixture] Nothing mempty
