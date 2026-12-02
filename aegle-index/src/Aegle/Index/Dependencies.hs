@@ -6,6 +6,9 @@ module Aegle.Index.Dependencies
     DependencyMismatch (..),
     dependencyMismatches,
     readLibraryFiles,
+    DuplicateModules (..),
+    duplicateModules,
+    libraryModules,
   )
 where
 
@@ -14,7 +17,10 @@ import Agda.Compiler.Backend (runTCMTop')
 import Agda.Interaction.Library
 import Agda.Syntax.Common.Pretty (prettyShow)
 import Agda.TypeChecking.Monad.Options (libToTCM)
-import System.Directory (canonicalizePath)
+import Agda.Interaction.FindFile (hasAgdaExtension)
+import Data.List (intercalate)
+import Data.Map.Strict qualified as M
+import System.Directory (canonicalizePath, doesDirectoryExist, listDirectory)
 import System.FilePath
 
 -- | Library @dependent@ declares @depend: dependency@, but no configured
@@ -96,3 +102,42 @@ readLibraryFiles paths = do
     pure (configured, installed)
   let canonical l = (\f -> l {_libFile = f}) <$> canonicalizePath l._libFile
   liftA2 (,) (traverse canonical configured) (traverse canonical installed)
+
+-- | Top-level modules defined by more than one configured library. Agda
+-- derives the identity of a name from its top-level module name, so such
+-- libraries cannot be indexed together.
+newtype DuplicateModules = DuplicateModules [(String, [LibName])]
+  deriving stock (Show)
+
+instance Exception DuplicateModules where
+  displayException (DuplicateModules dups) =
+    unlines $
+      "Several configured libraries define the same modules:"
+        : [ "  " <> m <> " in " <> intercalate ", " (map prettyShow libs)
+          | (m, libs) <- dups
+          ]
+        ++ ["Index these libraries in separate databases."]
+
+duplicateModules :: [(LibName, [String])] -> [(String, [LibName])]
+duplicateModules libs =
+  M.toList $
+    M.filter ((> 1) . length) $
+      M.fromListWith (flip (++)) [(m, [l]) | (l, ms) <- libs, m <- ms]
+
+-- | Module names of the source files under the include directories.
+libraryModules :: AgdaLibFile -> IO [String]
+libraryModules lib =
+  concat <$> for lib._libIncludes \inc -> do
+    let root = takeDirectory lib._libFile </> inc
+    files <- sourceFiles root
+    pure [intercalate "." (splitDirectories (dropExtensions (makeRelative root f))) | f <- files]
+  where
+    sourceFiles dir =
+      doesDirectoryExist dir >>= \case
+        False -> pure []
+        True -> do
+          entries <- map (dir </>) <$> listDirectory dir
+          concat <$> for entries \e ->
+            doesDirectoryExist e >>= \case
+              True -> sourceFiles e
+              False -> pure [e | hasAgdaExtension e]

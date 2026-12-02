@@ -106,7 +106,8 @@ index Config {..} logger reporter builder = do
 agdaVersion :: String
 agdaVersion = Agda.Version.version
 
--- | Fail if a configured library depends on an unconfigured one, and warn if
+-- | Fail if a configured library depends on an unconfigured one or two
+-- libraries define the same module, and warn if
 -- Agda would load a dependency from a different location than configured.
 checkDependencies :: Logger -> [LibraryConfig] -> IO ()
 checkDependencies logger libConfigs = do
@@ -114,6 +115,10 @@ checkDependencies logger libConfigs = do
   case missingDependencies libFiles of
     [] -> pure ()
     missing -> throwIO $ MissingDependencies missing
+  modules <- for libFiles \lib -> (lib._libName,) <$> libraryModules lib
+  case duplicateModules modules of
+    [] -> pure ()
+    dups -> throwIO $ DuplicateModules dups
   for_ (dependencyMismatches libFiles installed) \m ->
     logger ! defaults $
       P.annotate (P.color P.Yellow) "WARNING:"
