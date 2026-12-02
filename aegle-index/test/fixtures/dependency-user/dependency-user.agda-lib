@@ -1,0 +1,3 @@
+name: dependency-user
+include: src
+depend: dependency-base

@@ -13,12 +13,14 @@ module Aegle.Index.Translate
 where
 
 import Aegle.Core.Name qualified as TS
+import Aegle.Index.Utils (aegleError)
 import Aegle.Prelude
 import Agda.Compiler.Backend hiding (Args, initEnv, topLevelModuleName)
 import Agda.Interaction.Library.Base
 import Agda.Syntax.Common
 import Agda.Syntax.Internal hiding (arity, termSize)
 import Agda.TypeChecking.Level
+import Agda.TypeChecking.Pretty (prettyTCM, vcat, (<+>))
 import Agda.TypeChecking.Reduce
 import Agda.TypeChecking.Substitute as Agda
 import Agda.TypeChecking.Telescope
@@ -97,11 +99,16 @@ reduceTransparentDef t = do
   locallyReduceDefs ds $ reduce t
 
 lookupModuleOrigin :: ModuleName -> Transl LibName
-lookupModuleOrigin m = asks \env ->
-  maybe (impossible "lookupModuleOrigin") snd do
-    find
-      (\(m', _) -> m' `isLeParentModuleOf` m)
-      env.moduleOrigins
+lookupModuleOrigin m = do
+  origins <- asks (.moduleOrigins)
+  case find (\(m', _) -> m' `isLeParentModuleOf` m) origins of
+    Just (_, lib) -> pure lib
+    Nothing ->
+      aegleError $
+        vcat
+          [ "Module" <+> prettyTCM m <+> "does not belong to any indexed library.",
+            "Add the library that contains it to the configuration file."
+          ]
 
 --------------------------------------------------------------------------------
 -- Erase level/size

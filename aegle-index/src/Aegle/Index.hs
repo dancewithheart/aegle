@@ -10,6 +10,7 @@ module Aegle.Index
 where
 
 import Aegle.Database.Backend qualified as TS
+import Aegle.Index.Dependencies
 import Aegle.Index.Translate (runTransl)
 import Aegle.Index.Translate qualified as Transl
 import Aegle.Index.Translate.Scope
@@ -62,6 +63,7 @@ index :: Config -> Logger -> TS.DbBuilder IO a -> IO a
 index Config {..} logger builder = do
   primLibConfig <- liftIO loadPrimLibConfig
   let libConfigs = primLibConfig : libraryConfigs
+  checkDependencies logger libConfigs
   -- each library is traversed twice for lower memory residency
   (transparentDefs, moduleOrigins) <-
     flip foldMap libConfigs \config -> foldLibrarySources config.path do
@@ -78,6 +80,25 @@ index Config {..} logger builder = do
       builder
       libConfigs
   extractM builder
+
+-- | Fail if a configured library depends on an unconfigured one, and warn if
+-- Agda would load a dependency from a different location than configured.
+checkDependencies :: Logger -> [LibraryConfig] -> IO ()
+checkDependencies logger libConfigs = do
+  (libFiles, installed) <- readLibraryFiles $ map (.path) libConfigs
+  case missingDependencies libFiles of
+    [] -> pure ()
+    missing -> throwIO $ MissingDependencies missing
+  for_ (dependencyMismatches libFiles installed) \m ->
+    logger ! defaults $
+      P.annotate (P.color P.Yellow) "WARNING:"
+        P.<+> P.pretty (prettyShow m.dependent)
+        P.<+> "depends on"
+        P.<+> P.pretty (prettyShow m.dependency)
+        P.<> ", which Agda loads from"
+        P.<+> P.pretty m.resolved
+        P.<+> "but the configuration indexes"
+        P.<+> P.pretty m.configured
 
 loadPrimLibConfig :: IO LibraryConfig
 loadPrimLibConfig = do

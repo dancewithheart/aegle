@@ -17,7 +17,11 @@ copyright:      2016 András Kovács, 2025 Satoshi Takimoto
 license:        BSD-3-Clause
 build-type:     Simple
 data-files:
+    test/fixtures/dependency-base/dependency-base.agda-lib
+    test/fixtures/dependency-user/dependency-user.agda-lib
     test/fixtures/reexports/reexports.agda-lib
+    test/fixtures/dependency-base/src/Base.agda
+    test/fixtures/dependency-user/src/User.agda
     test/fixtures/reexports/src/Reexports.agda
 
 source-repository head
@@ -42,6 +46,7 @@ flag llvm
 library
   exposed-modules:
       Aegle.Index
+      Aegle.Index.Dependencies
       Aegle.Index.Statistics
       Aegle.Index.Translate
       Aegle.Index.Translate.Definition
@@ -87,6 +92,7 @@ library
     , deriving-aeson
     , directory
     , filemanip
+    , filepath
     , foldl
     , prettyprinter
     , prettyprinter-ansi-terminal
@@ -139,6 +145,7 @@ test-suite aegle-index-test
     , deriving-aeson
     , directory
     , filemanip
+    , filepath
     , foldl
     , prettyprinter
     , prettyprinter-ansi-terminal
