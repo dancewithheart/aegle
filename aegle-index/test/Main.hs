@@ -34,9 +34,24 @@ tests = testGroup "Aegle.Index"
       -- remaining reexports have an indexed target
       assertBool "reexports should reference indexed definitions" $
         all (\e -> e.canonicalName `S.member` indexedNames) exports
+  , localOption (mkTimeout 60_000_000) $
+      testCase "definitions with unconfirmed termination stay opaque" do
+        fixture <- getDataFileName "test/fixtures/nonterminating"
+        fragments <-
+          Index.index (autoConfig fixture) silentLogger (Foldl.generalize Foldl.list)
+
+        let definitions = allDefinitions fragments
+            transparent name =
+              [isJust d.body | d <- definitions, d.name.name == name]
+
+        -- `iterate` is indexed, but its body is not unfolded
+        transparent "iterate" @?= [False]
+        -- terminating aliases remain transparent
+        transparent "Pred" @?= [True]
   ]
   where
     config fixture = Index.Config [Index.LibraryConfig Index.None fixture]
+    autoConfig fixture = Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture]
 
     silentLogger :: Index.Logger
     silentLogger _ _ = pure ()

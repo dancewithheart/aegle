@@ -17,7 +17,10 @@ copyright:      2016 András Kovács, 2025 Satoshi Takimoto
 license:        BSD-3-Clause
 build-type:     Simple
 data-files:
+    test/fixtures/nonterminating/nonterminating.agda-lib
     test/fixtures/reexports/reexports.agda-lib
+    test/fixtures/nonterminating/src/Checked.agda
+    test/fixtures/nonterminating/src/Unchecked.agda
     test/fixtures/reexports/src/Reexports.agda
 
 source-repository head

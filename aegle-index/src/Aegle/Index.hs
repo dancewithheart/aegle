@@ -159,6 +159,7 @@ decideAllTransparency logger opaques src = withModuleInfo src \modInfo -> do
                     PatternMatching -> "pattern-matching"
                     NoReturnSort -> "no return sort"
                     ExcludedByConfig -> "by config"
+                    TerminationNotVerified -> "termination not verified"
                 )
           )
 

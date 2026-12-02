@@ -39,6 +39,7 @@ data OpaqueReason
   | PatternMatching
   | NoReturnSort
   | ExcludedByConfig
+  | TerminationNotVerified
   deriving stock (Eq, Ord, Show, Generic)
 
 decideTransparency :: OpaqueDefNames -> Definition -> TCM (Either OpaqueReason ())
@@ -49,6 +50,12 @@ decideTransparency opaques def = runExceptT do
   fun <- case def.theDef of
     FunctionDefn fun -> pure fun
     _ -> throwError NotFunction
+
+  -- Unfolding may not terminate unless Agda's termination checker accepted
+  -- the definition. Definitions under TERMINATING or NO_TERMINATION_CHECK
+  -- pragmas count as accepted (as in Agda), so this check is not a guarantee.
+  when (defTerminationUnconfirmed def) do
+    throwError TerminationNotVerified
 
   locals <- lift $ localDefNames def.defName
   traverse_ (throwError . HasLocalDefs) (NE.nonEmpty locals)
