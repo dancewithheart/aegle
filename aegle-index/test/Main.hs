@@ -88,9 +88,24 @@ tests = testGroup "Aegle.Index"
         body "D1" @?= [True]
         -- interrupted translations do not affect later ones
         body "After" @?= [True]
+  , localOption (mkTimeout 60_000_000) $
+      testCase "definitions with unconfirmed termination stay opaque" do
+        fixture <- getDataFileName "test/fixtures/nonterminating"
+        fragments <-
+          Index.index (autoConfig fixture) silentLogger Index.silentReporter (Foldl.generalize (Foldl.premap DB.moduleContent Foldl.list))
+
+        let definitions = allDefinitions fragments
+            transparent name =
+              [isJust d.body | d <- definitions, d.name.name == name]
+
+        -- `iterate` is indexed, but its body is not unfolded
+        transparent "iterate" @?= [False]
+        -- terminating aliases remain transparent
+        transparent "Pred" @?= [True]
   ]
   where
     config fixture = Index.Config [Index.LibraryConfig Index.None fixture] Nothing mempty
+    autoConfig fixture = Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture] Nothing mempty
 
     silentLogger :: Index.Logger
     silentLogger _ _ = pure ()
