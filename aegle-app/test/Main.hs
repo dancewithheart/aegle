@@ -2,6 +2,7 @@
 -- AEGLE_TEST_DATABASE_URL is set; the database is overwritten.
 module Main (main) where
 
+import Aegle.Cli.Index (compatibleSettings)
 import Aegle.Database.Backend
 import Aegle.Database.Backend.PostgreSQL
 import Aegle.Index qualified as Index
@@ -30,9 +31,25 @@ main = do
   writeFile (agdaDir </> "libraries") ""
   setEnv "AGDA_DIR" agdaDir
   url <- lookupEnv "AEGLE_TEST_DATABASE_URL"
-  defaultMain $ testGroup "Aegle.Database.Backend.PostgreSQL" case url of
-    Nothing -> [testCase "skipped: AEGLE_TEST_DATABASE_URL is not set" (pure ())]
-    Just url -> resumeTests (T.pack url)
+  defaultMain $ testGroup "Aegle index" $
+    settingsTests <> maybe [] (resumeTests . T.pack) url
+
+settingsTests :: [TestTree]
+settingsTests =
+  [ testCase "appending a library preserves the original settings" $
+      assertBool "prefix missing" (old `elem` compatibleSettings extended)
+  , testCase "changing timeout, transparency, path or order requires a new index" $
+      for_ [extended {Index.definitionTimeout = Just 1},
+            config [Index.LibraryConfig Index.None "stdlib", local],
+            config [local, std], config [local], config []] $ \new ->
+        assertBool (show new) (old `notElem` compatibleSettings new)
+  ]
+  where
+    std = Index.LibraryConfig (Index.AllExcept mempty) "stdlib"
+    local = Index.LibraryConfig Index.None "local"
+    config libs = Index.Config libs Nothing mempty
+    extended = config [std, local]
+    old = T.pack $ show (Index.indexFormatVersion, Index.agdaVersion, config [std])
 
 resumeTests :: T.Text -> [TestTree]
 resumeTests url =

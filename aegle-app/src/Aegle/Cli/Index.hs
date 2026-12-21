@@ -2,6 +2,7 @@ module Aegle.Cli.Index
   ( index,
     status,
     checkConfig,
+    compatibleSettings,
     Command (..),
   )
 where
@@ -82,7 +83,7 @@ index Command {..} = do
         runChecked <- Index.validate config logger
         migrate conn
         indexedModules <-
-          prepareBuild conn (if fresh then Fresh else appendMode config) (indexSettings config)
+          prepareBuild conn (if fresh then Fresh else AppendLibraries (compatibleSettings config)) (indexSettings config)
         runChecked indexedModules reporter do
           (,,) <$> newDbBuilder conn <*> statsBuilder <*> skippedModules
 
@@ -93,8 +94,8 @@ index Command {..} = do
 
 -- Recreate the exact stored settings of each prefix. Changing any
 -- existing path, transparency policy, timeout or engine version fails closed.
-appendMode :: Index.Config -> BuildMode
-appendMode config = AppendLibraries
+compatibleSettings :: Index.Config -> [T.Text]
+compatibleSettings config =
   [indexSettings config {Index.libraryConfigs = libs} | libs <- inits config.libraryConfigs]
 
 indexSettings :: Index.Config -> T.Text
