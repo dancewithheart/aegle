@@ -13,6 +13,7 @@ module Aegle.Database.Backend.PostgreSQL
     migrate,
     ExportedItem (..),
     exportItems,
+    lookupItems,
   )
 where
 
@@ -588,7 +589,7 @@ loadCandidatesNE ::
 loadCandidatesNE a names compats =
   -- TODO: Better exception handling
   orThrow $ Executor.execute a do
-    statement () $ dynamicallyParameterized snippet decoder False
+    statement () $ dynamicallyParameterized snippet itemRows False
   where
     snippet =
       """
@@ -703,15 +704,37 @@ loadCandidatesNE a names compats =
           """
             <> Snippet.param @T.Text (coerce x)
 
-    decoder = Decoders.rowList do
-      canonicalName <- Decoders.column nonNullQNameDec
-      kind <- Decoders.column nonNullDefKindDec
-      signature <- Decoders.column nonNullTermDec
-      originalSignature <- Decoders.column nonNullTermDec
-      reexportedAs <- Decoders.column $ Decoders.nonNullable $ Decoders.listArray nonNullQNameDec
-      moduleName <- Decoders.column $ Decoders.nonNullable $ coerce Decoders.text
-      position <- Decoders.column $ Decoders.nonNullable $ fromIntegral <$> Decoders.int4
-      pure $! LibraryItem {..}
+itemRows :: Decoders.Result [LibraryItem]
+itemRows = Decoders.rowList do
+  canonicalName <- Decoders.column nonNullQNameDec
+  kind <- Decoders.column nonNullDefKindDec
+  signature <- Decoders.column nonNullTermDec
+  originalSignature <- Decoders.column nonNullTermDec
+  reexportedAs <- Decoders.column $ Decoders.nonNullable $ Decoders.listArray nonNullQNameDec
+  moduleName <- Decoders.column $ Decoders.nonNullable $ coerce Decoders.text
+  position <- Decoders.column $ Decoders.nonNullable $ fromIntegral <$> Decoders.int4
+  pure $! LibraryItem {..}
+
+
+-- Match exact names, including re-exports. Use the base table so that
+-- completed modules are visible even before the final view refresh.
+lookupItems :: Connection -> T.Text -> Maybe T.Text -> Int -> IO [LibraryItem]
+lookupItems conn name library limit =
+  orThrow $ flip run conn $ statement () $ dynamicallyParameterized sql itemRows False
+  where
+    sql =
+      """
+      SELECT i.canonical_name, i.kind, i.signature, i.original_signature,
+             ARRAY[]::text[], i.module_name, i.position
+      FROM library_items i
+      WHERE (split_part(i.canonical_name, ';', 2) =
+      """
+      <> Snippet.param name
+      <> " OR i.canonical_name IN (SELECT canonical_name FROM exports WHERE export_as_qual_ = "
+      <> Snippet.param name <> "))"
+      <> foldMap (\lib -> " AND split_part(i.canonical_name, ';', 1) = " <> Snippet.param lib) library
+      <> " ORDER BY i.canonical_name, i.module_name, i.position, i.id LIMIT "
+      <> Snippet.param (fromIntegral limit :: Int64)
 
 parS :: Snippet.Snippet -> Snippet.Snippet
 parS s = "(" <> s <> ")"
