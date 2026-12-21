@@ -3,6 +3,11 @@
 module Main (main) where
 
 import Aegle.Cli.Index (compatibleSettings)
+import Aegle.Cli.Search (compactResults)
+import Aegle.Core.Name (QName (..))
+import Aegle.Core.Term qualified as Core
+import Data.Text.Lazy qualified as TL
+import Data.Text.Lazy.Encoding qualified as TL
 import Aegle.Database.Backend
 import Aegle.Database.Backend.PostgreSQL
 import Aegle.Index qualified as Index
@@ -32,7 +37,22 @@ main = do
   setEnv "AGDA_DIR" agdaDir
   url <- lookupEnv "AEGLE_TEST_DATABASE_URL"
   defaultMain $ testGroup "Aegle index" $
-    settingsTests <> maybe [] (resumeTests . T.pack) url
+    outputTests <> settingsTests <> maybe [] (resumeTests . T.pack) url
+
+outputTests :: [TestTree]
+outputTests =
+  [ testCase "compact results retain Unicode, origin and position" $ do
+      let text = render [item]
+      for_ ["\"name\":\"Demo.≤-refl\"", "\"sourceModule\":\"Demo\"", "\"position\":17", "\"truncated\":false"] $ \field ->
+        assertBool (TL.unpack text) (field `TL.isInfixOf` text)
+  , testCase "one extra match sets truncated and stays out of the results" $ do
+      let text = render [item, item]
+      TL.count "≤-refl" text @?= 1
+      assertBool "truncated flag" ("\"truncated\":true" `TL.isInfixOf` text)
+  ]
+  where
+    item = LibraryItem (QName "demo" "Demo" "≤-refl") DKFunction [] Core.U Core.U "Demo" 17
+    render = TL.decodeUtf8 . compactResults 1
 
 settingsTests :: [TestTree]
 settingsTests =
@@ -84,6 +104,17 @@ resumeTests url =
       _ <- prepareBuild conn Fresh "settings 1"
       result <- try @SettingsChanged $ prepareBuild conn Resume "settings 2"
       assertBool "SettingsChanged expected" $ isLeft result
+  , testCase "exact lookup respects the defining library and qualified re-exports" $ withFixture \lib -> do
+      appendFile (lib </> "src" </> "Independent.agda") "\nopen import Dependent public using (const)\n"
+      _ <- runIndex url Fresh lib id
+      withConnection url \conn -> do
+        let names q l = map (.canonicalName) <$> lookupItems conn q l 5
+        direct <- names "Dependent.const" (Just "resume")
+        direct @?= [QName "resume" "Dependent" "const"]
+        alias <- names "Independent.const" Nothing
+        alias @?= direct
+        other <- names "Dependent.const" (Just "other")
+        other @?= []
   , testCase "appending libraries preserves fingerprints and refuses rollback" $
       withFixture \lib -> do
         _ <- runIndex url Fresh lib id

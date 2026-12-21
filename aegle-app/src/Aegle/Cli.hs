@@ -24,6 +24,7 @@ data Command
   | CheckConfig FilePath
   | Status Hasql.Connection.Setting.Setting
   | Search Search.Command
+  | Lookup Search.Lookup
   | Interactive Interactive.Command
   | Serve Serve.Command
   | Export Export.Command
@@ -36,6 +37,7 @@ instance HasParser Command where
           (CheckConfig <$> argSetting "CONFIG_FILE" "YAML library configuration" str),
         command "status" "Inspect index coverage without migrating or indexing" (Status <$> connectionSetting),
         search,
+        lookupCommand,
         interactive,
         serve,
         export
@@ -64,7 +66,20 @@ instance HasParser Command where
         connSetting <- connectionSetting
         query <- argSetting "QUERY" "Type expression to search for" str
         timeout <- longSetting "timeout" "TIMEOUT" "Search timeout in μs" auto 10000000
+        output <- outputSettings
         pure $ Search Search.Command {..}
+
+      lookupCommand = command "lookup" "Look up a qualified Agda declaration or re-export" do
+        connSetting <- connectionSetting
+        qualifiedName <- argSetting "MODULE.NAME" "Exact qualified name" str
+        output <- outputSettings
+        pure $ Lookup Search.Lookup {..}
+
+      outputSettings = do
+        json <- longSwitchSetting "json" "Print compact JSON (default limit 10)"
+        limit <- optional $ setting [option, long "limit", reader auto, metavar "N", help "Maximum results to display"]
+        library <- optional $ setting [option, long "library", reader str, metavar "LIBRARY", help "Exact defining library name"]
+        pure Search.Output {..}
 
       interactive = command "interactive" "Interactive search shell" do
         connSetting <- connectionSetting
@@ -125,6 +140,7 @@ main = do
     CheckConfig file -> Index.checkConfig file
     Status conn -> Index.status conn
     Search cmd -> Search.search cmd
+    Lookup cmd -> Search.lookupDeclaration cmd
     Interactive cmd -> Interactive.interactive cmd
     Serve cmd -> Serve.serve cmd
     Export cmd -> Export.export cmd

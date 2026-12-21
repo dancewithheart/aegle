@@ -174,6 +174,26 @@ stack exec aegle -- search ': (A B : U) → (A → B) → A → B'
 stack exec aegle -- interactive
 ```
 
+### Compact search and declaration lookup
+
+```sh
+aegle lookup Data.Nat.Properties.+-comm --json
+aegle lookup HN.ApproximateOrder.Scores.bound --library agda-tensor-geometry
+aegle search ': (A B : U) → (A → B) → A → B' --json --limit 5
+```
+
+`lookup` matches a qualified declaration or re-export exactly. It returns the
+canonical name and can read completed modules during indexing. Both commands
+accept `--library` for the defining library and `--limit` for the number of
+results. Type search applies these options after matching.
+
+`--json` returns one object with `results` and `truncated`, defaulting to ten
+results. Each entry gives the library, qualified name, kind, Aegle's rendering
+of the original signature, top-level source module and Agda's one-based
+character offset within the indexed file. Generated modules may have different
+offsets from their originals. An empty result has `results: []`. Query errors
+go to stderr with a nonzero exit code.
+
 ### Serve the web UI
 
 Serve the web UI with the generated HTML:
