@@ -166,6 +166,37 @@ It is lexical and does not resolve aliases or parse arbitrary Agda syntax.
 Configuration checks validate module paths and dependencies. Agda checks
 the rewritten definitions during indexing.
 
+### Local indexing checkpoint (21 December 2026)
+
+The local database is `aegle_math24`. The stdlib stage finished. The last
+confirmed full-configuration run reached collection of module 130 of 397
+in agda-linear-algebra. Collection precedes translation, so this counter
+does not measure searchable declarations. Full indexing remains unverified.
+
+Agda 2.9.0 exhausted its heap on computed witnesses. The fixes through
+`agda-linear-algebra` commit `88adf82` replace expensive pattern matching
+with projections and direct eliminators in the golden integer, Smith and
+truncated series proofs. The later failure at module 91 occurred while
+checking the import-only `Everything.agda`. Both Freyd modules named in
+the terminal checked separately. The latest run skipped that aggregate
+in 0.006 s and passed both modules. Restoring Agda state per file trades
+memory for repeated dependency loading. Before changing that policy,
+compare elapsed time and peak memory on the same prefix of the same pass.
+
+To resume from this checkout, keep the generated inputs and the original
+timeout. Check the database and log first. Run the final command only if
+the previous indexer has stopped and the stored settings match.
+
+```bash
+export DATABASE_URL="postgresql:///aegle_math24?host=/var/run/postgresql"
+export AGDA_DIR="$PWD/generated/local/agda"
+export aegle_postgres_datadir="$PWD/aegle-postgres" aegle_app_datadir="$PWD/aegle-app"
+AEGLE=$(cabal list-bin exe:aegle)
+"$AEGLE" status
+tail -n 3 .aegle-log/progress.log
+"$AEGLE" index generated/local/index.yaml --definition-timeout 10 +RTS -N1 -A8m -M8g -RTS
+```
+
 ### Search from the CLI
 
 ```sh
