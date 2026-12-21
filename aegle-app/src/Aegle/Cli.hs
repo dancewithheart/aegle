@@ -50,6 +50,7 @@ instance HasParser Command where
                 metavar "SECONDS",
                 help "Retranslate a definition with all definitions opaque if its translation takes longer"
               ]
+        fresh <- longSwitchSetting "fresh" "Discard all existing index data and start over"
         resume <- longSwitchSetting "resume" "Keep modules indexed by an earlier, possibly interrupted, run with the same settings, and index only the remaining or changed ones"
         logDefinitionTimes <- longSwitchSetting "log-definition-times" "Write the translation time of every definition to .aegle-log/definitions.log"
         pure $ Index Index.Command {..}

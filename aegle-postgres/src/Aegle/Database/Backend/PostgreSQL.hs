@@ -174,7 +174,7 @@ nonNullResultHeadTagEnc = Encoders.nonNullable $ encodeResultHeadTag >$< Encoder
 
 -- | 'Fresh' discards the database content. 'Resume' keeps every module whose
 -- indexing completed, provided the settings are unchanged.
-data BuildMode = Fresh | Resume
+data BuildMode = Fresh | Resume | AppendLibraries [T.Text]
   deriving stock (Eq, Show)
 
 -- | Resuming was requested, but the database was built with other settings
@@ -187,7 +187,7 @@ instance Exception SettingsChanged where
     unlines
       [ "Cannot resume: the database was built with different index settings.",
         "Stored settings: " <> maybe "(none)" T.unpack stored,
-        "Run without --resume to rebuild the index."
+        "Use a separate database to preserve this index. Only --fresh discards it."
       ]
 
 -- | Prepare the database and return the completely indexed modules with
@@ -199,11 +199,32 @@ prepareBuild conn mode settings = case mode of
     Tx.sql "TRUNCATE library_items, exports, indexed_modules RESTART IDENTITY;"
     Tx.statement settings storeSettings
     pure mempty
-  Resume -> do
-    stored <- orThrow $ flip run conn $ statement () loadSettings
-    unless (stored == Just settings) do
-      throwIO $ SettingsChanged stored
-    orThrow $ flip run conn $ statement () loadIndexedModules
+  Resume -> resumeWith []
+  AppendLibraries previous -> resumeWith previous
+  where
+    -- A legacy index has no module fingerprints. Never certify its rows
+    -- from the current source tree or delete them during final cleanup.
+    resumeWith previous = do
+      accepted <- orThrow $ flip run conn $ transactionNoRetry ReadCommitted Write do
+        Tx.sql "LOCK TABLE index_settings IN EXCLUSIVE MODE"
+        stored <- Tx.statement () loadSettings
+        compatible <- case stored of
+          Just old -> pure (old == settings || old `elem` previous)
+          Nothing -> Tx.statement () emptyIndex
+        if compatible
+          then do
+            unless (stored == Just settings) $ Tx.statement settings storeSettings
+            Right <$> Tx.statement () loadIndexedModules
+          else pure (Left (SettingsChanged stored))
+      either throwIO pure accepted
+
+emptyIndex :: Statement () Bool
+emptyIndex =
+  [singletonStatement|
+    SELECT (NOT EXISTS (SELECT FROM library_items)
+        AND NOT EXISTS (SELECT FROM exports)
+        AND NOT EXISTS (SELECT FROM indexed_modules)) :: boolean
+  |]
 
 storeSettings :: Statement T.Text ()
 storeSettings =

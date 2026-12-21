@@ -14,6 +14,7 @@ import Aegle.Prelude
 import Control.Exception
 import Control.Foldl qualified as Foldl
 import Data.Aeson as JSON
+import Data.List (inits)
 import Data.Set qualified as S
 import Data.Text qualified as T
 import Data.Vector qualified as V
@@ -38,6 +39,7 @@ data Command = Command
     enableStatistics :: Bool,
     heartbeat :: Double,
     definitionTimeout :: Maybe Double,
+    fresh :: Bool,
     resume :: Bool,
     logDefinitionTimes :: Bool
   }
@@ -46,6 +48,7 @@ data Command = Command
 
 index :: Command -> IO ()
 index Command {..} = do
+  when (fresh && resume) $ die "--fresh and --resume are mutually exclusive"
   config <- (\c -> c {Index.definitionTimeout = definitionTimeout}) <$> loadConfigFile configFile
   withIndexLogger \logger -> do
     logReporter <- progressReporter logger logDefinitionTimes
@@ -67,17 +70,21 @@ index Command {..} = do
       (health, stats, skipped) <- handle logFailure $ withConnect connSetting \conn -> do
         migrate conn
         indexedModules <-
-          prepareBuild conn (if resume then Resume else Fresh) (indexSettings config)
+          prepareBuild conn (if fresh then Fresh else appendMode config) (indexSettings config)
         Index.index config {Index.indexedModules} logger reporter do
           (,,) <$> newDbBuilder conn <*> statsBuilder <*> skippedModules
 
-      when resume do
+      unless fresh do
         logger ! defaults $ "Skipped" <+> pretty skipped <+> "modules that were already indexed"
       logHealth logger health
       traverse_ (JSON.encodeFile "stats.json") stats
 
--- | Everything besides module fingerprints that determines the database
--- content. Resuming requires it to be unchanged.
+-- Recreate the exact stored settings of each prefix. Changing any
+-- existing path, transparency policy, timeout or engine version fails closed.
+appendMode :: Index.Config -> BuildMode
+appendMode config = AppendLibraries
+  [indexSettings config {Index.libraryConfigs = libs} | libs <- inits config.libraryConfigs]
+
 indexSettings :: Index.Config -> T.Text
 indexSettings config =
   T.pack $ show (Index.indexFormatVersion, Index.agdaVersion, config {Index.indexedModules = mempty})

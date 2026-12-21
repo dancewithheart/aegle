@@ -63,9 +63,25 @@ resumeTests url =
       clean <- snapshot url
       resumed @?= clean
   , testCase "resuming with other settings is refused" $ withConnection url \conn -> do
+      migrate conn
       _ <- prepareBuild conn Fresh "settings 1"
       result <- try @SettingsChanged $ prepareBuild conn Resume "settings 2"
       assertBool "SettingsChanged expected" $ isLeft result
+  , testCase "appending libraries preserves fingerprints and refuses rollback" $
+      withFixture \lib -> do
+        _ <- runIndex url Fresh lib id
+        before <- snapshot url
+        withConnection url \conn -> do
+          old <- prepareBuild conn Resume "test"
+          assertBool "expected completed modules" (not (null old))
+          kept <- prepareBuild conn (AppendLibraries ["test"]) "extended"
+          kept @?= old
+          again <- prepareBuild conn Resume "extended"
+          again @?= old
+          rollback <- try @SettingsChanged $ prepareBuild conn Resume "test"
+          assertBool "removing a library must fail" (isLeft rollback)
+        after <- snapshot url
+        after @?= before
   ]
 
 data Interrupted = Interrupted
