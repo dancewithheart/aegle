@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Prepare local index inputs. No database access or source checkout changes.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+workspace=$(dirname "$PWD")
+stdlib=${AGDA_STDLIB:-"$HOME/agda-stdlib"}
+out="$PWD/generated/local"
+mkdir -p generated
+stage=$(mktemp -d "$PWD/generated/stage.XXXXXXXX")
+atg="$workspace/agda-tensor-geometry"
+revision=$(git -C "$atg" rev-parse --verify 'develop^{commit}')
+mkdir "$stage/agda-tensor-geometry"
+git -C "$atg" archive "$revision" agda-tensor-geometry.agda-lib src |
+  tar -x -C "$stage/agda-tensor-geometry"
+echo "$revision" > "$stage/atg-revision"
+
+libs=("$stdlib" "$workspace/agda-probability" "$workspace/agda-polynomial-algebra"
+      "$workspace/agda-number-theory" "$workspace/agda-linear-algebra"
+      "$stage/agda-tensor-geometry" "$workspace/agda-finite-fourier"
+      "$workspace/agda-coding-theory")
+runghc tools/MathView.hs "$workspace/agda-math" "$stage/agda-math" "${libs[@]}"
+libs+=("$stage/agda-math")
+mkdir "$stage/agda"
+echo 'libraries:' > "$stage/index.yaml"
+for lib in "${libs[@]}"; do
+  files=("$lib"/*.agda-lib)
+  if [[ ${#files[@]} != 1 || ! -f ${files[0]} ]]; then
+    echo "Expected one .agda-lib file under $lib" >&2
+    exit 1
+  fi
+  echo "${files[0]/#"$stage"/"$out"}" >> "$stage/agda/libraries"
+  printf '  - path: %s\n    transparent_defs: auto\n' "${lib/#"$stage"/"$out"}" >> "$stage/index.yaml"
+  if [[ "$lib" == "$stdlib" ]]; then cp "$stage/index.yaml" "$stage/stdlib.yaml"; fi
+done
+if [[ -e "$out" ]]; then
+  backup=$(mktemp -d "$PWD/generated/previous.XXXXXXXX")
+  mv "$out" "$backup/local"
+  echo "Previous inputs saved under $backup"
+fi
+mv "$stage" "$out"
+echo "ATG develop $revision"
+echo "Prepared $out/index.yaml"

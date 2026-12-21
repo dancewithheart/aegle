@@ -134,6 +134,38 @@ explicitly select `aegle index --fresh CONFIG` to discard the existing rows.
 The PostgreSQL integration tests run only if `AEGLE_TEST_DATABASE_URL` is set;
 they overwrite that database.
 
+### Local mathematics libraries
+
+Run from the Aegle repository in the research workspace. The generator reads
+the local stdlib (`$AGDA_STDLIB`, default `~/agda-stdlib`), the committed
+`develop` revision of the sibling `agda-tensor-geometry` repository and the
+current sources of the other sibling libraries. It requires Bash, Git, tar
+and runghc.
+
+```sh
+tools/prepare-local-index
+export AGDA_DIR="$PWD/generated/local/agda"
+export aegle_postgres_datadir="$PWD/aegle-postgres" aegle_app_datadir="$PWD/aegle-app"
+cabal run aegle -- check-config generated/local/index.yaml
+```
+
+With a database connection configured, run `aegle status` first. For an empty
+database, start with `aegle index generated/local/stdlib.yaml`, then use
+`aegle index generated/local/index.yaml` for subsequent runs. Regenerate
+the inputs after changes to ATG, agda-math or the set of shared module names.
+Keep the same timeout across runs.
+
+The temporary collection agda-math can use the specialist libraries.
+They must remain independent of it. When a module occurs in both, the
+specialist library keeps its import name. Only the generated agda-math
+copy and its clients use the `Math.` prefix. For example, look up
+`Math.Algebra.AbelSummation` in `generated/local/agda-math/sources.tsv`
+to find the original file. Use the original names in source code.
+The rewrite targets ordinary qualified Agda names in these source trees.
+It is lexical and does not resolve aliases or parse arbitrary Agda syntax.
+Configuration checks validate module paths and dependencies. Agda checks
+the rewritten definitions during indexing.
+
 ### Search from the CLI
 
 ```sh
