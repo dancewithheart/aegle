@@ -5,6 +5,7 @@ module Aegle.Database.Backend.PostgreSQL
   ( BuildMode (..),
     SettingsChanged (..),
     prepareBuild,
+    indexStatus,
     newDbBuilder,
     HealthCheck (..),
     DanglingExport (..),
@@ -255,6 +256,39 @@ decodeSourceModule txt = case T.breakOn ";" txt of
   (l, m) | not (T.null l), Just (_, m) <- T.uncons m, not (T.null m) ->
     pure $ SourceModule (coerce l) (coerce m)
   _ -> throwError $ "Bad source module: " <> txt
+
+-- Inspect old dumps as well as current databases. Avoid selecting columns
+-- introduced by a migration until the corresponding tables exist.
+indexStatus :: Connection -> IO [T.Text]
+indexStatus conn = orThrow $ flip run conn $ transactionNoRetry RepeatableRead Read do
+  (items, resumable) <- Tx.statement () [singletonStatement|
+    SELECT (to_regclass('library_items') IS NOT NULL AND to_regclass('exports') IS NOT NULL) :: boolean,
+           (to_regclass('indexed_modules') IS NOT NULL AND to_regclass('index_settings') IS NOT NULL) :: boolean
+    |]
+  if not items then pure ["No Aegle index tables found."] else do
+    counts <- Tx.statement () [vectorStatement|
+      SELECT (split_part(canonical_name, ';', 1) || ': ' || count(*) || ' declarations') :: text
+      FROM library_items GROUP BY split_part(canonical_name, ';', 1) ORDER BY 1
+      |]
+    exports <- Tx.statement () [singletonStatement|
+      SELECT (count(*) || ' exports') :: text FROM exports
+      |]
+    details <- if not resumable
+      then pure ["Legacy schema. Module completion is unknown."]
+      else do
+        settings <- Tx.statement () loadSettings
+        missing <- Tx.statement () [singletonStatement|
+          SELECT (count(*) || ' declarations without a module fingerprint') :: text
+          FROM library_items i LEFT JOIN indexed_modules m USING (source_module)
+          WHERE m.fingerprint IS NULL
+          |]
+        completed <- Tx.statement () [vectorStatement|
+          SELECT (split_part(source_module, ';', 1) || ': ' || count(*) || ' fingerprinted modules') :: text
+          FROM indexed_modules GROUP BY split_part(source_module, ';', 1) ORDER BY 1
+          |]
+        pure $ ["Resumable schema. Settings " <> maybe "absent." (const "recorded.") settings, missing]
+          <> V.toList completed
+    pure (V.toList counts <> [exports] <> details)
 
 -- | Each module is written in one transaction together with its completion
 -- record, replacing rows from an earlier indexing of the same module. Modules

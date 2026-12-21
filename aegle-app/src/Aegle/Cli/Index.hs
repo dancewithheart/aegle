@@ -1,5 +1,6 @@
 module Aegle.Cli.Index
   ( index,
+    status,
     Command (..),
   )
 where
@@ -45,6 +46,9 @@ data Command = Command
   }
 
 --------------------------------------------------------------------------------
+
+status :: Setting -> IO ()
+status setting = withConnect setting $ \conn -> indexStatus conn >>= traverse_ (putStrLn . T.unpack)
 
 index :: Command -> IO ()
 index Command {..} = do

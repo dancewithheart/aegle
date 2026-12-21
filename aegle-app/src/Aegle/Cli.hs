@@ -21,6 +21,7 @@ import Paths_aegle_app
 
 data Command
   = Index Index.Command
+  | Status Hasql.Connection.Setting.Setting
   | Search Search.Command
   | Interactive Interactive.Command
   | Serve Serve.Command
@@ -30,6 +31,7 @@ instance HasParser Command where
   settingsParser =
     commands
       [ index,
+        command "status" "Inspect index coverage without migrating or indexing" (Status <$> connectionSetting),
         search,
         interactive,
         serve,
@@ -117,6 +119,7 @@ main = do
   cmd <- runSettingsParser version "Type-based library search for Agda"
   case cmd of
     Index cmd -> Index.index cmd
+    Status conn -> Index.status conn
     Search cmd -> Search.search cmd
     Interactive cmd -> Interactive.interactive cmd
     Serve cmd -> Serve.serve cmd

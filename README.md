@@ -114,11 +114,20 @@ module in progress, throughput, resident memory and GHC heap statistics.
 To stop with a heap-overflow error instead of exhausting system memory, limit
 the heap, e.g. `aegle index aegle_config.yaml +RTS -M16g -RTS`.
 
-Each module is stored in its own transaction together with a fingerprint of
-its Agda interface, which covers its transitive imports. After an interrupted
-run, `aegle index --resume aegle_config.yaml` keeps the completed modules and
-indexes only missing or changed ones. Resuming requires the same configuration
-and Aegle version; otherwise run without `--resume` to rebuild the index.
+Run `aegle status` to inspect the connected database without applying migrations.
+It reports declaration counts by library, total exports, and available module
+fingerprints. These counts cannot establish coverage of unvisited source files.
+
+`aegle index CONFIG` resumes by default. Each completed module is stored with
+a fingerprint of its Agda interface, including transitive imports. Append new
+libraries at the end of the list. Keep existing paths, order, transparency
+settings, definition timeout, Agda version and index format unchanged.
+`--resume` remains accepted. A successful pass removes obsolete modules.
+Run only one indexer per database.
+
+Old indexes without completion records remain searchable. The schema migration
+cannot reconstruct fingerprints. Use another database for a new index or
+explicitly select `aegle index --fresh CONFIG` to discard the existing rows.
 
 The PostgreSQL integration tests run only if `AEGLE_TEST_DATABASE_URL` is set;
 they overwrite that database.
