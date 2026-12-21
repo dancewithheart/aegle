@@ -102,7 +102,9 @@ Nix builds are not supported yet.
 
 ### Index libraries
 
-Index Agda libraries listed in a YAML config file.
+Run `aegle check-config CONFIG` to validate library dependencies and detect
+duplicate module names without connecting to PostgreSQL or checking proofs.
+Indexing runs the same check before changing the database.
 
 ```sh
 stack exec aegle -- index aegle_config.yaml

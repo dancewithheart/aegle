@@ -21,6 +21,7 @@ import Paths_aegle_app
 
 data Command
   = Index Index.Command
+  | CheckConfig FilePath
   | Status Hasql.Connection.Setting.Setting
   | Search Search.Command
   | Interactive Interactive.Command
@@ -31,6 +32,8 @@ instance HasParser Command where
   settingsParser =
     commands
       [ index,
+        command "check-config" "Check library dependencies and module collisions without PostgreSQL"
+          (CheckConfig <$> argSetting "CONFIG_FILE" "YAML library configuration" str),
         command "status" "Inspect index coverage without migrating or indexing" (Status <$> connectionSetting),
         search,
         interactive,
@@ -119,6 +122,7 @@ main = do
   cmd <- runSettingsParser version "Type-based library search for Agda"
   case cmd of
     Index cmd -> Index.index cmd
+    CheckConfig file -> Index.checkConfig file
     Status conn -> Index.status conn
     Search cmd -> Search.search cmd
     Interactive cmd -> Interactive.interactive cmd

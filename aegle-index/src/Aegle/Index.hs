@@ -2,6 +2,7 @@
 
 module Aegle.Index
   ( index,
+    validate,
     Config (..),
     LibraryConfig (..),
     TransparentDefPolicy (..),
@@ -79,10 +80,21 @@ type Logger = "logName" :? T.Text -> P.Doc P.AnsiStyle -> IO ()
 
 -- Entrypoint
 index :: Config -> Logger -> Reporter -> TS.DbBuilder IO a -> IO a
-index Config {..} logger reporter builder = do
-  primLibConfig <- liftIO loadPrimLibConfig
-  let libConfigs = primLibConfig : libraryConfigs
+index config logger reporter builder = do
+  run <- validate config logger
+  run config.indexedModules reporter builder
+
+-- Check the complete library set before the caller mutates the database.
+-- The returned action uses exactly the paths and policies we checked.
+validate :: Config -> Logger -> IO (M.Map TS.SourceModule T.Text -> Reporter -> TS.DbBuilder IO a -> IO a)
+validate config logger = do
+  primLibConfig <- loadPrimLibConfig
+  let libConfigs = primLibConfig : config.libraryConfigs
   checkDependencies logger libConfigs
+  pure (runIndex config.definitionTimeout libConfigs logger)
+
+runIndex :: Maybe Double -> [LibraryConfig] -> Logger -> M.Map TS.SourceModule T.Text -> Reporter -> TS.DbBuilder IO a -> IO a
+runIndex definitionTimeout libConfigs logger indexedModules reporter builder = do
   -- each library is traversed twice for lower memory residency
   (transparentDefs, moduleOrigins) <-
     flip foldMap libConfigs \config -> foldLibrarySources reporter Collect config.path \_ ->

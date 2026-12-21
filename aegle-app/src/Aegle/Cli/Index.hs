@@ -1,6 +1,7 @@
 module Aegle.Cli.Index
   ( index,
     status,
+    checkConfig,
     Command (..),
   )
 where
@@ -47,6 +48,12 @@ data Command = Command
 
 --------------------------------------------------------------------------------
 
+checkConfig :: FilePath -> IO ()
+checkConfig file = do
+  config <- loadConfigFile file
+  void (Index.validate config (\_ doc -> print doc))
+  putStrLn $ "Checked libraries: " <> show (length config.libraryConfigs)
+
 status :: Setting -> IO ()
 status setting = withConnect setting $ \conn -> indexStatus conn >>= traverse_ (putStrLn . T.unpack)
 
@@ -72,10 +79,11 @@ index Command {..} = do
             throwIO failure
 
       (health, stats, skipped) <- handle logFailure $ withConnect connSetting \conn -> do
+        runChecked <- Index.validate config logger
         migrate conn
         indexedModules <-
           prepareBuild conn (if fresh then Fresh else appendMode config) (indexSettings config)
-        Index.index config {Index.indexedModules} logger reporter do
+        runChecked indexedModules reporter do
           (,,) <$> newDbBuilder conn <*> statsBuilder <*> skippedModules
 
       unless fresh do
