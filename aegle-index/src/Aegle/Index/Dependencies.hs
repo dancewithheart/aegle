@@ -9,6 +9,7 @@ module Aegle.Index.Dependencies
     DuplicateModules (..),
     duplicateModules,
     libraryModules,
+    libraryFiles,
   )
 where
 
@@ -126,11 +127,15 @@ duplicateModules libs =
 
 -- | Module names of the source files under the include directories.
 libraryModules :: AgdaLibFile -> IO [String]
-libraryModules lib =
+libraryModules lib = map fst <$> libraryFiles lib
+
+-- | Module names and paths of the source files under the include directories.
+libraryFiles :: AgdaLibFile -> IO [(String, FilePath)]
+libraryFiles lib =
   concat <$> for lib._libIncludes \inc -> do
-    let root = takeDirectory lib._libFile </> inc
+    let root = normalise (takeDirectory lib._libFile </> inc)
     files <- sourceFiles root
-    pure [intercalate "." (splitDirectories (dropExtensions (makeRelative root f))) | f <- files]
+    pure [(intercalate "." (splitDirectories (dropExtensions (makeRelative root f))), f) | f <- files]
   where
     sourceFiles dir =
       doesDirectoryExist dir >>= \case

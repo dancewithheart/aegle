@@ -19,7 +19,11 @@ build-type:     Simple
 data-files:
     static/style.css
     static/script.js
+    test/fixtures/alias/alias.agda-lib
+    test/fixtures/reexport/reexport.agda-lib
     test/fixtures/resume/resume.agda-lib
+    test/fixtures/alias/src/Alias.agda
+    test/fixtures/reexport/src/Reexport.agda
     test/fixtures/resume/src/Base.agda
     test/fixtures/resume/src/Dependent.agda
     test/fixtures/resume/src/Independent.agda

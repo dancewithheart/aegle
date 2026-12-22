@@ -14,7 +14,8 @@ import Aegle.Prelude
 import Data.Text qualified as T
 import Numeric (showFFloat)
 
--- | Each library is traversed twice.
+-- | Each library is traversed twice. A library is traversed for translation
+-- again if a later library changes what is transparent in it.
 data Phase
   = -- | Load interfaces, decide transparency and record module origins.
     Collect
@@ -39,6 +40,9 @@ data Step
   | -- | The file contains only bare @import@ declarations. It is recorded empty
     -- and is not typechecked. @open import@ is not skipped.
     ModuleSkipped Int Int FilePath Double
+  | -- | The module is unchanged since it was last processed in this phase. It
+    -- is not loaded.
+    ModuleCached Int Int FilePath
   | -- | Qualified name, seconds. Emitted in the 'Translate' phase only.
     DefinitionTranslated T.Text Double
   | -- | The translation exceeded the time limit; it is retried with all
@@ -68,6 +72,7 @@ renderEvent Event {..} =
     ModuleStarted i n path -> ["start", position i n, T.pack path]
     ModuleFinished i n path secs -> ["done", position i n, T.pack path, seconds secs]
     ModuleSkipped i n path secs -> ["import-only", position i n, T.pack path, seconds secs]
+    ModuleCached i n path -> ["cached", position i n, T.pack path]
     DefinitionTranslated name secs -> ["definition", name, seconds secs]
     DefinitionTimedOut name -> ["timeout", name, "(retrying with all definitions opaque)"]
     DefinitionSkipped name -> ["skipped", name, "(opaque translation also timed out)"]

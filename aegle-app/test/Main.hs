@@ -2,7 +2,7 @@
 -- AEGLE_TEST_DATABASE_URL is set; the database is overwritten.
 module Main (main) where
 
-import Aegle.Cli.Index (compatibleSettings)
+import Aegle.Cli.Index (indexInto, indexSettings, legacySettings)
 import Aegle.Cli.Search (compactResults)
 import Aegle.Core.Name (QName (..))
 import Aegle.Core.Term qualified as Core
@@ -12,8 +12,10 @@ import Aegle.Database.Backend
 import Aegle.Database.Backend.PostgreSQL
 import Aegle.Index qualified as Index
 import Aegle.Prelude
-import Control.Exception (bracket, try)
+import Control.Exception (SomeException, bracket, try)
 import Control.Foldl qualified as Foldl
+import Data.IORef
+import Data.List (isInfixOf)
 import Data.Text qualified as T
 import Hasql.Connection qualified as Connection
 import Hasql.Connection.Setting qualified as Setting
@@ -56,57 +58,159 @@ outputTests =
 
 settingsTests :: [TestTree]
 settingsTests =
-  [ testCase "appending a library preserves the original settings" $
-      assertBool "prefix missing" (old `elem` compatibleSettings extended)
-  , testCase "changing timeout, transparency, path or order requires a new index" $
-      for_ [extended {Index.definitionTimeout = Just 1},
+  [ testCase "settings do not depend on the library list" $ do
+      indexSettings (config [std]) @?= indexSettings (config [local, std])
+      indexSettings (config [std]) @?= indexSettings (config [])
+      assertBool "a changed timeout needs a new index" $
+        indexSettings (config [std]) /= indexSettings timed
+  , testCase "legacy settings of the configuration and its prefixes are accepted" $
+      assertBool "prefix missing" (old `elem` legacySettings extended)
+  , testCase "legacy settings of another configuration are refused" $
+      for_ [timed,
             config [Index.LibraryConfig Index.None "stdlib", local],
             config [local, std], config [local], config []] $ \new ->
-        assertBool (show new) (old `notElem` compatibleSettings new)
+        assertBool (show new) (old `notElem` legacySettings new)
   ]
   where
     std = Index.LibraryConfig (Index.AllExcept mempty) "stdlib"
     local = Index.LibraryConfig Index.None "local"
     config libs = Index.Config libs Nothing mempty
     extended = config [std, local]
-    old = T.pack $ show (Index.indexFormatVersion, Index.agdaVersion, config [std])
+    timed = extended {Index.definitionTimeout = Just 1}
+    old = legacy (config [std])
+
+-- | The settings string of earlier versions.
+legacy :: Index.Config -> T.Text
+legacy config = T.pack $ show (Index.indexFormatVersion, Index.agdaVersion, config)
 
 resumeTests :: T.Text -> [TestTree]
 resumeTests url =
-  [ testCase "an interrupted run resumes to the result of a clean run" $ withFixture \lib -> do
-      _ <- runIndex url Fresh lib id
+  [ testCase "an interrupted translation resumes to the result of a clean run" $ withFixtures \dir -> do
+      let libs = [resume dir]
+      _ <- runIndex url Fresh libs
       clean <- snapshot url
 
       -- 41 primitive modules and one module of the fixture are stored
-      interrupted <- try @Index.IndexFailure $ runIndex url Fresh lib (interruptAfter 42)
-      either (Just . (.cause)) (const Nothing) interrupted @?= Just "Interrupted"
+      interrupted <- try @SomeException $ runIndexWith url Fresh libs Index.silentReporter (interruptAfter 42)
+      assertInterrupted interrupted
       partial <- snapshot url
       assertBool "the interrupted run stored a part" $ partial /= clean
 
-      skipped <- runIndex url Resume lib id
+      (skipped, _) <- runIndex url Resume libs
       length skipped @?= 42
       resumed <- snapshot url
       resumed @?= clean
-  , testCase "a changed module and its dependents are reindexed" $ withFixture \lib -> do
-      _ <- runIndex url Fresh lib id
-      appendFile (lib </> "src" </> "Base.agda") "\nanother : Unit\nanother = unit\n"
+  , testCase "an interrupted collection resumes to the result of a clean run" $ withFixtures \dir -> do
+      let libs = [resume dir]
+      _ <- runIndex url Fresh libs
+      clean <- snapshot url
 
-      skipped <- runIndex url Resume lib id
+      -- Fail after the second module of the fixture has been collected
+      collected <- newIORef []
+      let reporter event = case event.step of
+            Index.ModuleFinished _ _ file _
+              | event.library == "resume", event.phase == Index.Collect -> do
+                  modifyIORef' collected (file :)
+                  n <- length <$> readIORef collected
+                  when (n == 2) $ throwIO Interrupted
+            _ -> pure ()
+      interrupted <- try @SomeException $ runIndexWith url Fresh libs reporter id
+      assertInterrupted interrupted
+      first : _ <- reverse <$> readIORef collected
+
+      (_, events) <- runIndex url Resume libs
+      assertBool "the collected module was loaded again" $ takeFileName first `elem` cached events
+      resumed <- snapshot url
+      resumed @?= clean
+  , testCase "a run without changes loads no module" $ withFixtures \dir -> do
+      let libs = [resume dir]
+      _ <- runIndex url Fresh libs
+      clean <- snapshot url
+      (_, events) <- runIndex url Resume libs
+      finished events @?= []
+      assertBool "expected cached modules" $ "Independent.agda" `elem` cached events
+      again <- snapshot url
+      again @?= clean
+      report <- withConnection url indexStatus
+      assertBool (show report) $ any ("resume: complete, 3 fingerprinted modules" `T.isPrefixOf`) report
+      assertBool (show report) $ "Final cleanup of the last run: confirmed." `elem` report
+  , testCase "a changed module and its dependents are reindexed" $ withFixtures \dir -> do
+      let libs = [resume dir]
+      _ <- runIndex url Fresh libs
+      appendFile (dir </> "resume" </> "src" </> "Base.agda") "\nanother : Unit\nanother = unit\n"
+
+      (skipped, events) <- runIndex url Resume libs
       let fixtureSkipped = [m | SourceModule "resume" m <- skipped]
       fixtureSkipped @?= ["Independent"]
+      assertBool "stale metadata was reused" $
+        all (`elem` finished events) ["Base.agda", "Dependent.agda"]
+      assertBool "unchanged module was loaded" $ "Independent.agda" `elem` cached events
       resumed <- snapshot url
 
-      _ <- runIndex url Fresh lib id
+      _ <- runIndex url Fresh libs
       clean <- snapshot url
       resumed @?= clean
+  , testCase "a removed source file loses its rows" $ withFixtures \dir -> do
+      let libs = [resume dir]
+      _ <- runIndex url Fresh libs
+      removeFile (dir </> "resume" </> "src" </> "Independent.agda")
+      _ <- runIndex url Resume libs
+      resumed <- snapshot url
+      assertBool "rows remain" $ not (any (T.isInfixOf "Independent") (concat resumed))
+      _ <- runIndex url Fresh libs
+      clean <- snapshot url
+      resumed @?= clean
+  , testCase "removing a completed library is refused" $ withFixtures \dir -> do
+      _ <- runIndex url Fresh [resume dir, alias dir]
+      before <- snapshot url
+      result <- try @LibrariesRemoved $ runIndex url Resume [resume dir]
+      assertBool "LibrariesRemoved expected" $ isLeft result
+      after <- snapshot url
+      after @?= before
+  , testCase "a library that never completed can be removed" $ withFixtures \dir -> do
+      _ <- runIndex url Fresh [resume dir]
+      clean <- snapshot url
+      let reporter event = when (event.library == "alias") $ throwIO Interrupted
+      interrupted <- try @SomeException $
+        runIndexWith url Fresh [resume dir, alias dir] reporter id
+      assertInterrupted interrupted
+      _ <- runIndex url Resume [resume dir]
+      resumed <- snapshot url
+      resumed @?= clean
+  , testCase "a later re-export updates the earlier library" $ withFixtures \dir -> do
+      let both = [alias dir, reexport dir]
+          idEndo = filter (T.isInfixOf "Alias.idEndo") . concat . take 1
+      _ <- runIndex url Fresh [alias dir]
+      opaque <- snapshot url
+      _ <- runIndex url Resume both
+      incremental <- snapshot url
+      assertBool "the re-export did not change the signature" $ idEndo opaque /= idEndo incremental
+      _ <- runIndex url Fresh both
+      full <- snapshot url
+      incremental @?= full
+  , testCase "legacy settings are replaced and fingerprints kept" $ withFixtures \dir -> do
+      let libs = [resume dir]
+          config = Index.Config libs Nothing mempty
+      _ <- runIndex url Fresh libs
+      before <- snapshot url
+      withConnection url \conn -> do
+        setSettings conn (legacy config)
+        refused <- try @SettingsChanged $
+          prepareBuild conn (ResumeAccepting []) (indexSettings config)
+        assertBool "unknown settings must be refused" (isLeft refused)
+      (_, events) <- runIndex url Resume libs
+      finished events @?= []
+      after <- snapshot url
+      after @?= before
+      withConnection url \conn -> void $ prepareBuild conn Resume (indexSettings config)
   , testCase "resuming with other settings is refused" $ withConnection url \conn -> do
       migrate conn
       _ <- prepareBuild conn Fresh "settings 1"
       result <- try @SettingsChanged $ prepareBuild conn Resume "settings 2"
       assertBool "SettingsChanged expected" $ isLeft result
-  , testCase "exact lookup respects the defining library and qualified re-exports" $ withFixture \lib -> do
-      appendFile (lib </> "src" </> "Independent.agda") "\nopen import Dependent public using (const)\n"
-      _ <- runIndex url Fresh lib id
+  , testCase "exact lookup respects the defining library and qualified re-exports" $ withFixtures \dir -> do
+      appendFile (dir </> "resume" </> "src" </> "Independent.agda") "\nopen import Dependent public using (const)\n"
+      _ <- runIndex url Fresh [resume dir]
       withConnection url \conn -> do
         let names q l = map (.canonicalName) <$> lookupItems conn q l 5
         direct <- names "Dependent.const" (Just "resume")
@@ -115,26 +219,16 @@ resumeTests url =
         alias @?= direct
         other <- names "Dependent.const" (Just "other")
         other @?= []
-  , testCase "appending libraries preserves fingerprints and refuses rollback" $
-      withFixture \lib -> do
-        _ <- runIndex url Fresh lib id
-        before <- snapshot url
-        withConnection url \conn -> do
-          old <- prepareBuild conn Resume "test"
-          assertBool "expected completed modules" (not (null old))
-          kept <- prepareBuild conn (AppendLibraries ["test"]) "extended"
-          kept @?= old
-          again <- prepareBuild conn Resume "extended"
-          again @?= old
-          rollback <- try @SettingsChanged $ prepareBuild conn Resume "test"
-          assertBool "removing a library must fail" (isLeft rollback)
-        after <- snapshot url
-        after @?= before
   ]
 
 data Interrupted = Interrupted
   deriving stock (Eq, Show)
   deriving anyclass (Exception)
+
+assertInterrupted :: Either SomeException a -> Assertion
+assertInterrupted = \case
+  Left e -> assertBool (displayException e) ("Interrupted" `isInfixOf` displayException e)
+  Right _ -> assertFailure "the run was not interrupted"
 
 -- | Fail before the builder receives fragment @n + 1@.
 interruptAfter :: Int -> DbBuilder IO a -> DbBuilder IO a
@@ -144,16 +238,46 @@ interruptAfter n (Foldl.FoldM step begin done) =
     ((0 :: Int,) <$> begin)
     (done . snd)
 
--- | Index the library and return the modules that were skipped.
-runIndex :: T.Text -> BuildMode -> FilePath -> (DbBuilder IO HealthCheck -> DbBuilder IO HealthCheck) -> IO [SourceModule]
-runIndex url mode lib wrap = withConnection url \conn -> do
-  migrate conn
-  indexedModules <- prepareBuild conn mode "test"
-  let config = Index.Config [Index.LibraryConfig (Index.AllExcept mempty) lib] Nothing indexedModules
+-- | Index the libraries and return the modules whose translation was skipped
+-- and the progress events.
+runIndex :: T.Text -> BuildMode -> [Index.LibraryConfig] -> IO ([SourceModule], [Index.Event])
+runIndex url mode libs = do
+  events <- newIORef []
+  skipped <- runIndexWith url mode libs (\event -> modifyIORef' events (event :)) id
+  (skipped,) . reverse <$> readIORef events
+
+runIndexWith ::
+  T.Text ->
+  BuildMode ->
+  [Index.LibraryConfig] ->
+  Index.Reporter ->
+  (DbBuilder IO HealthCheck -> DbBuilder IO HealthCheck) ->
+  IO [SourceModule]
+runIndexWith url mode libs reporter wrap = withConnection url \conn -> do
+  let config = Index.Config libs Nothing mempty
       skipped = Foldl.generalize $ Foldl.prefilter (isNothing . (.content)) $ Foldl.premap (.source) Foldl.list
-  (_, s) <- Index.index config (\_ _ -> pure ()) Index.silentReporter do
+  (_, s) <- indexInto conn (mode == Fresh) config (\_ _ -> pure ()) reporter do
     (,) <$> wrap (newDbBuilder conn) <*> skipped
   pure s
+
+-- | Source files reported as unchanged.
+cached :: [Index.Event] -> [FilePath]
+cached events = [takeFileName file | Index.Event _ _ (Index.ModuleCached _ _ file) <- events]
+
+-- | Source files that were loaded.
+finished :: [Index.Event] -> [FilePath]
+finished events = [takeFileName file | Index.Event _ _ (Index.ModuleFinished _ _ file _) <- events]
+
+setSettings :: Connection.Connection -> T.Text -> IO ()
+setSettings conn settings =
+  orThrow $ Session.run (Session.statement settings statement) conn
+  where
+    statement =
+      Statement
+        "UPDATE index_settings SET settings = $1"
+        (Encoders.param (Encoders.nonNullable Encoders.text))
+        Decoders.noResult
+        True
 
 -- | All rows that indexing produces, except identity columns (which depend
 -- on insertion order), as sorted text.
@@ -177,7 +301,9 @@ snapshot url = withConnection url \conn ->
           "canonical_name, kind, signature, original_signature, body, arity, arity_has_var, polymorphic, result_head, result_head_top, module_name, position, source_module"
         ),
         ("exports", "canonical_name, export_as_qual, export_as_qual_, export_as_unqual, source_module"),
-        ("indexed_modules", "source_module, fingerprint")
+        ("indexed_modules", "source_module, fingerprint"),
+        ("module_metadata", "source_module"),
+        ("indexed_libraries", "library, complete")
       ]
 
 withConnection :: T.Text -> (Connection.Connection -> IO r) -> IO r
@@ -186,14 +312,30 @@ withConnection url =
     (Connection.acquire [Setting.connection (ConnSetting.string url)] >>= either (fail . show) pure)
     Connection.release
 
--- | Copy the fixture to a fresh directory, so that tests can modify it.
-withFixture :: (FilePath -> IO r) -> IO r
-withFixture act = do
-  fixture <- getDataFileName "test/fixtures/resume"
-  tmp <- (</> "aegle-app-test-resume") <$> getTemporaryDirectory
+resume, alias, reexport :: FilePath -> Index.LibraryConfig
+resume dir = Index.LibraryConfig (Index.AllExcept mempty) (dir </> "resume")
+alias dir = Index.LibraryConfig Index.None (dir </> "alias")
+reexport dir = Index.LibraryConfig (Index.AllExcept mempty) (dir </> "reexport")
+
+-- | Copy the fixtures to a fresh directory, so that tests can modify them, and
+-- register them so that one can depend on another.
+withFixtures :: (FilePath -> IO r) -> IO r
+withFixtures act = do
+  tmp <- (</> "aegle-app-test-fixtures") <$> getTemporaryDirectory
   removePathForcibly tmp
-  createDirectoryIfMissing True (tmp </> "src")
-  copyFile (fixture </> "resume.agda-lib") (tmp </> "resume.agda-lib")
-  for_ ["Base", "Dependent", "Independent"] \m ->
-    copyFile (fixture </> "src" </> m <.> "agda") (tmp </> "src" </> m <.> "agda")
+  for_ fixtures \(lib, modules) -> do
+    fixture <- getDataFileName ("test/fixtures" </> lib)
+    createDirectoryIfMissing True (tmp </> lib </> "src")
+    copyFile (fixture </> lib <.> "agda-lib") (tmp </> lib </> lib <.> "agda-lib")
+    for_ modules \m ->
+      copyFile (fixture </> "src" </> m <.> "agda") (tmp </> lib </> "src" </> m <.> "agda")
+  agdaDir <- getEnv "AGDA_DIR"
+  writeFile (agdaDir </> "libraries") $
+    unlines [tmp </> lib </> lib <.> "agda-lib" | (lib, _) <- fixtures]
   act tmp
+  where
+    fixtures =
+      [ ("resume", ["Base", "Dependent", "Independent"]),
+        ("alias", ["Alias"]),
+        ("reexport", ["Reexport"])
+      ]

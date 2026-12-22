@@ -64,8 +64,10 @@ library
       Aegle.Index
       Aegle.Index.Dependencies
       Aegle.Index.Failure
+      Aegle.Index.Metadata
       Aegle.Index.Progress
       Aegle.Index.Statistics
+      Aegle.Index.Store
       Aegle.Index.Translate
       Aegle.Index.Translate.Definition
       Aegle.Index.Translate.Name
@@ -109,12 +111,12 @@ library
     , containers
     , deriving-aeson
     , directory
-    , filemanip
     , filepath
     , foldl
     , prettyprinter
     , prettyprinter-ansi-terminal
     , text
+    , unordered-containers
   default-language: GHC2024
   if flag(debug)
     cpp-options: -DDEBUG
@@ -162,7 +164,6 @@ test-suite aegle-index-test
     , containers
     , deriving-aeson
     , directory
-    , filemanip
     , filepath
     , foldl
     , prettyprinter
@@ -171,6 +172,7 @@ test-suite aegle-index-test
     , tasty-hunit
     , text
   default-language: GHC2024
+  ghc-options: -rtsopts -with-rtsopts=-T
   if flag(debug)
     cpp-options: -DDEBUG
   if flag(dump)

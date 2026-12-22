@@ -4,6 +4,7 @@ module Aegle.Index.Failure
     DefinitionFailure (..),
     withDefinitionContext,
     withModuleContext,
+    withBuilderContext,
   )
 where
 
@@ -64,6 +65,14 @@ withModuleContext library phase source m = catchSync m \ex ->
     _ -> do
       cause <- describe ex
       liftIO $ E.throwIO IndexFailure {definition = Nothing, ..}
+
+-- | 'withModuleContext' for the database builder, which runs outside 'TCM'.
+withBuilderContext :: T.Text -> Phase -> FilePath -> IO a -> IO a
+withBuilderContext library phase source m =
+  m `E.catch` \ex -> case (E.fromException ex, E.fromException ex) of
+    (Just (e :: E.SomeAsyncException), _) -> E.throwIO e
+    (_, Just (failure :: IndexFailure)) -> E.throwIO failure
+    _ -> E.throwIO IndexFailure {definition = Nothing, cause = T.pack (displayException ex), ..}
 
 -- | Render Agda errors in the current state; other exceptions as usual.
 describe :: E.SomeException -> TCM T.Text

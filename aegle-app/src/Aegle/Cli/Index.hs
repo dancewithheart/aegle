@@ -2,14 +2,17 @@ module Aegle.Cli.Index
   ( index,
     status,
     checkConfig,
-    compatibleSettings,
+    indexInto,
+    newStore,
+    indexSettings,
+    legacySettings,
     Command (..),
   )
 where
 
 import Aegle.Cli.Heartbeat
 import Aegle.Cli.LogFiles
-import Aegle.Database.Backend (ModuleFragment (..), moduleContent)
+import Aegle.Database.Backend (DbBuilder, ModuleFragment (..), moduleContent)
 import Aegle.Database.Backend.PostgreSQL
 import Aegle.Index qualified as Index
 import Aegle.Index.Statistics
@@ -79,28 +82,58 @@ index Command {..} = do
             logger ! #logName "progress" $ pretty (displayException failure)
             throwIO failure
 
-      (health, stats, skipped) <- handle logFailure $ withConnect connSetting \conn -> do
-        runChecked <- Index.validate config logger
-        migrate conn
-        indexedModules <-
-          prepareBuild conn (if fresh then Fresh else AppendLibraries (compatibleSettings config)) (indexSettings config)
-        runChecked indexedModules reporter do
+      (health, stats, skipped) <- handle logFailure $ withConnect connSetting \conn ->
+        indexInto conn fresh config logger reporter do
           (,,) <$> newDbBuilder conn <*> statsBuilder <*> skippedModules
 
       unless fresh do
         logger ! defaults $ "Skipped" <+> pretty skipped <+> "modules that were already indexed"
       logHealth logger health
       traverse_ (JSON.encodeFile "stats.json") stats
+      logger ! defaults $ "Indexing complete: final cleanup confirmed."
 
--- Recreate the exact stored settings of each prefix. Changing any
--- existing path, transparency policy, timeout or engine version fails closed.
-compatibleSettings :: Index.Config -> [T.Text]
-compatibleSettings config =
-  [indexSettings config {Index.libraryConfigs = libs} | libs <- inits config.libraryConfigs]
+-- | Index the configured libraries into the database. The configuration is
+-- checked before the database is changed. Returns only after the builder's
+-- final step succeeded.
+indexInto ::
+  Connection ->
+  -- | Discard the database content first
+  Bool ->
+  Index.Config ->
+  Index.Logger ->
+  Index.Reporter ->
+  DbBuilder IO a ->
+  IO a
+indexInto conn fresh config logger reporter builder = do
+  checked <- Index.validate config logger
+  migrate conn
+  let mode = if fresh then Fresh else ResumeAccepting (legacySettings config)
+  indexed <- prepareBuild conn mode (indexSettings config)
+  beginRun conn (Index.checkedLibraries checked)
+  Index.runChecked checked (newStore conn) indexed reporter builder
 
+newStore :: Connection -> Index.Store
+newStore conn =
+  Index.Store
+    { loadMetadata = loadModuleMetadata conn,
+      saveMetadata = saveModuleMetadata conn,
+      libraryFinished = finishLibrary conn
+    }
+
+-- | Settings that affect every module. Module fingerprints capture the
+-- effects of the library configuration.
 indexSettings :: Index.Config -> T.Text
 indexSettings config =
-  T.pack $ show (Index.indexFormatVersion, Index.agdaVersion, config {Index.indexedModules = mempty})
+  T.pack $ show (Index.indexFormatVersion, Index.agdaVersion, config.definitionTimeout)
+
+-- | The settings that earlier versions stored for this configuration or a
+-- prefix of its library list. A change of format, Agda version or timeout
+-- matches none of them.
+legacySettings :: Index.Config -> [T.Text]
+legacySettings config =
+  [ T.pack $ show (Index.indexFormatVersion, Index.agdaVersion, config {Index.libraryConfigs = libs, Index.indexedModules = mempty})
+  | libs <- inits config.libraryConfigs
+  ]
 
 -- | Write every event to @progress.log@, prefixed with the elapsed time, and
 -- library boundaries to stderr. Definition timings go to @definitions.log@

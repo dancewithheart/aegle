@@ -8,6 +8,7 @@ module Aegle.Index.Translate
     isTransparentDef,
     reduceTransparentDef,
     lookupModuleOrigin,
+    topLevelModuleOf,
     isErasable,
     definitionStep,
   )
@@ -28,6 +29,8 @@ import Agda.TypeChecking.Telescope
 import Agda.Utils.Impossible (__IMPOSSIBLE__)
 import Agda.Utils.Monad
 import Data.IntMap qualified as IM
+import Data.List (inits)
+import Data.Map.Strict qualified as M
 import Aegle.Index.Failure (withDefinitionContext)
 import Agda.Syntax.Common.Pretty (prettyShow)
 import Data.Set qualified as S
@@ -48,8 +51,8 @@ data Env = Env
     renaming :: IM.IntMap Int,
     -- | Set of transparent definitions (already resolved)
     transparentDefs :: S.Set QName,
-    -- | Module origins
-    moduleOrigins :: [(ModuleName, LibName)],
+    -- | The library of each indexed top-level module
+    moduleOrigins :: M.Map T.Text LibName,
     -- | Called with the definition-level progress steps
     reportStep :: Step -> IO (),
     -- | Time limit for translating one definition, in seconds
@@ -59,8 +62,8 @@ data Env = Env
 data Config = Config
   { -- | Set of transparent definitions (already resolved)
     transparentDefs :: S.Set QName,
-    -- | Module origins
-    moduleOrigins :: [(ModuleName, LibName)],
+    -- | The library of each indexed top-level module
+    moduleOrigins :: M.Map T.Text LibName,
     -- | Called with the definition-level progress steps
     reportStep :: Step -> IO (),
     -- | Time limit for translating one definition, in seconds
@@ -116,7 +119,7 @@ reduceTransparentDef t = do
 lookupModuleOrigin :: ModuleName -> Transl LibName
 lookupModuleOrigin m = do
   origins <- asks (.moduleOrigins)
-  case find (\(m', _) -> m' `isLeParentModuleOf` m) origins of
+  case topLevelModuleOf origins m of
     Just (_, lib) -> pure lib
     Nothing ->
       aegleError $
@@ -124,6 +127,18 @@ lookupModuleOrigin m = do
           [ "Module" <+> prettyTCM m <+> "does not belong to any indexed library.",
             "Add the library that contains it to the configuration file."
           ]
+
+-- | The longest prefix of a module name that is a top-level module in the map,
+-- with its value.
+topLevelModuleOf :: M.Map T.Text a -> ModuleName -> Maybe (T.Text, a)
+topLevelModuleOf modules m =
+  asum
+    [ (name,) <$> M.lookup name modules
+    | prefix <- reverse (drop 1 (inits parts)),
+      let name = T.intercalate "." prefix
+    ]
+  where
+    parts = map (T.pack . prettyShow . nameConcrete) (mnameToList m)
 
 -- | Translate one definition: time it, report it and annotate failures.
 --

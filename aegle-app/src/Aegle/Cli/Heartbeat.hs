@@ -36,6 +36,7 @@ applyEvent now ev s = case ev.step of
   ModuleStarted {} -> s {current = Just (ev, now)}
   ModuleFinished {} -> s {current = Nothing, modulesDone = s.modulesDone + 1}
   ModuleSkipped {} -> s {current = Nothing, modulesDone = s.modulesDone + 1}
+  ModuleCached {} -> s {current = Nothing, modulesDone = s.modulesDone + 1}
   DefinitionTranslated {} -> s {definitions = s.definitions + 1}
   _ -> s
 

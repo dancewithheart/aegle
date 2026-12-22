@@ -7,7 +7,8 @@ import Aegle.Index qualified as Index
 import Aegle.Index.Dependencies
 import Control.Foldl qualified as Foldl
 import Data.IORef
-import Data.List (isInfixOf, isSuffixOf)
+import Data.List (isInfixOf, isSuffixOf, nub)
+import Data.Map.Strict qualified as M
 import Data.Text qualified as T
 import Data.Set qualified as S
 import Agda.Interaction.Library (parseLibName)
@@ -26,9 +27,17 @@ main = do
   agdaDir <- (</> "aegle-index-test-agda") <$> getTemporaryDirectory
   createDirectoryIfMissing True agdaDir
   base <- getDataFileName "test/fixtures/dependency-base/dependency-base.agda-lib"
-  writeFile (agdaDir </> "libraries") (base <> "\n")
+  inc <- incrementalDir
+  createDirectoryIfMissing True (inc </> "base")
+  writeFile (inc </> "base" </> "inc-base.agda-lib") "name: inc-base\ninclude: src\n"
+  writeFile (agdaDir </> "libraries") (unlines [base, inc </> "base" </> "inc-base.agda-lib"])
   setEnv "AGDA_DIR" agdaDir
   defaultMain tests
+
+-- | Libraries written by the incremental test. Agda resolves their @depend:@
+-- through the libraries file, so the location is fixed.
+incrementalDir :: IO FilePath
+incrementalDir = (</> "aegle-index-test-incremental") <$> getTemporaryDirectory
 
 tests :: TestTree
 tests = testGroup "Aegle.Index"
@@ -210,10 +219,96 @@ tests = testGroup "Aegle.Index"
             "Missing.NotThere" `isInfixOf` T.unpack failure.cause
               || "OpenMissing.agda" `isInfixOf` failure.source
         Right n -> assertFailure $ "indexing succeeded with " <> show n <> " fragments"
+  , testCase "incremental indexing gives the result of a full index" do
+      dir <- incrementalDir
+      let source lib name = dir </> lib </> "src" </> name <.> "agda"
+          library lib depends = do
+            createDirectoryIfMissing True (dir </> lib </> "src")
+            writeFile (dir </> lib </> "inc-" <> lib <.> "agda-lib") $
+              unlines (["name: inc-" <> lib, "include: src"] <> depends)
+      library "base" []
+      library "user" ["depend: inc-base"]
+      writeFile (source "base" "Base") $
+        unlines
+          [ "module Base where",
+            "module Inner where",
+            "  Alias : Set₁",
+            "  Alias = Set",
+            "postulate f : Inner.Alias → Inner.Alias"
+          ]
+      writeFile (source "base" "Other") "module Other where\npostulate A : Set\n"
+      -- re-exporting the module under the automatic policy makes Alias transparent
+      writeFile (source "user" "User") "module User where\nopen import Base public\n"
+
+      let base = Index.LibraryConfig Index.None (dir </> "base")
+          user = Index.LibraryConfig (Index.AllExcept mempty) (dir </> "user")
+      store <- memoryStore
+      initial <- incrementally store [base] mempty
+      extended <- incrementally store [base, user] initial.modules
+      full <- flip (incrementally' [base, user]) mempty =<< memoryStore
+      extended.modules @?= full.modules
+      assertBool "Base was translated again" $ "Base" `elem` extended.translated
+      assertBool "Other was not loaded" $ "Other" `notElem` (extended.translated <> extended.collected)
+
+      unchanged <- incrementally store [base, user] extended.modules
+      (unchanged.collected, unchanged.translated) @?= ([], [])
+      unchanged.modules @?= full.modules
+
+      appendFile (source "base" "Base") "postulate g : Inner.Alias\n"
+      changed <- incrementally store [base, user] unchanged.modules
+      full <- flip (incrementally' [base, user]) mempty =<< memoryStore
+      changed.modules @?= full.modules
+      sort (nub changed.collected) @?= ["Base", "User"]
   ]
   where
+    incrementally store libs = incrementally' libs store
+
     config fixture = Index.Config [Index.LibraryConfig Index.None fixture] Nothing mempty
     autoConfig fixture = Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture] Nothing mempty
+
+    -- index the libraries on top of the modules already stored
+    incrementally' ::
+      [Index.LibraryConfig] ->
+      Index.Store ->
+      M.Map DB.SourceModule (T.Text, String) ->
+      IO Result
+    incrementally' libs store stored = do
+      checked <- Index.validate (Index.Config libs Nothing mempty) silentLogger
+      events <- newIORef []
+      fragments <-
+        Index.runChecked
+          checked
+          store
+          (fmap fst stored)
+          (\e -> modifyIORef events (e :))
+          (Foldl.generalize Foldl.list)
+      events <- reverse <$> readIORef events
+      let started phase =
+            [ T.pack (takeBaseName path)
+            | e <- events
+            , e.phase == phase
+            , Index.ModuleStarted _ _ path <- [e.step]
+            , e.library /= "agda-builtins"
+            ]
+          apply m f = case f.content of
+            Just content -> M.insert f.source (f.fingerprint, show content) m
+            Nothing -> m
+      pure
+        Result
+          { modules = foldl' apply stored fragments,
+            collected = started Index.Collect,
+            translated = started Index.Translate
+          }
+
+    memoryStore :: IO Index.Store
+    memoryStore = do
+      rows <- newIORef mempty
+      pure
+        Index.Store
+          { loadMetadata = readIORef rows,
+            saveMetadata = \k v -> modifyIORef rows (M.insert k v),
+            libraryFinished = \_ _ -> pure ()
+          }
 
     silentLogger :: Index.Logger
     silentLogger _ _ = pure ()
@@ -228,3 +323,9 @@ tests = testGroup "Aegle.Index"
       , e <- f.exports
       , e.exportAs.moduleName == name
       ]
+
+data Result = Result
+  { modules :: M.Map DB.SourceModule (T.Text, String),
+    collected :: [T.Text],
+    translated :: [T.Text]
+  }

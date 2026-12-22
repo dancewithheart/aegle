@@ -3,11 +3,15 @@
 module Aegle.Index
   ( index,
     validate,
+    Checked,
+    checkedLibraries,
+    runChecked,
     Config (..),
     LibraryConfig (..),
     TransparentDefPolicy (..),
     Logger,
     module Aegle.Index.Progress,
+    module Aegle.Index.Store,
     IndexFailure (..),
     agdaVersion,
     indexFormatVersion,
@@ -18,39 +22,45 @@ import Aegle.Core.Name qualified as Core
 import Aegle.Database.Backend qualified as TS
 import Aegle.Index.Dependencies
 import Aegle.Index.Failure
+import Aegle.Index.Metadata
 import Aegle.Index.Progress
-import Aegle.Index.Translate (runTransl)
+import Aegle.Index.Store
+import Aegle.Index.Translate (runTransl, topLevelModuleOf)
 import Aegle.Index.Translate.Name (translateTopLevelModuleName)
 import Aegle.Index.Translate qualified as Transl
 import Aegle.Index.Translate.Scope
 import Aegle.Index.TransparentDefs
 import Aegle.Index.Utils
 import Aegle.Prelude
-import Agda.Compiler.Backend hiding (None)
+import Agda.Compiler.Backend hiding (None, (^.))
 import Agda.Compiler.Common
-import Agda.Interaction.FindFile
 import Agda.Interaction.Imports
 import Agda.Interaction.Library
 import Agda.Interaction.Options
 import Agda.Syntax.Common.Pretty (prettyShow)
 import Agda.Syntax.Concrete qualified as C
-import Agda.TypeChecking.Pretty
+import Agda.Syntax.Position
 import Agda.Utils.FileName
-import Agda.Utils.IO.Directory
+import Agda.Utils.Hash (Hash, combineHashes, hashText, hashTextFile)
 import Agda.Utils.Impossible (__IMPOSSIBLE__)
 import Agda.Utils.Maybe (ifJustM)
 import Agda.Version qualified
 import Control.Foldl qualified as Foldl
+import Data.HashMap.Strict qualified as HM
+import Data.IORef
+import Data.Word (Word64)
 import Data.Map.Strict qualified as M
 import Data.Set qualified as S
 import Data.Text qualified as T
+import Data.Text.IO qualified as TIO
+import Data.Text.Lazy qualified as TL
+import GHC.RTS.Flags (getGCFlags, maxHeapSize)
+import GHC.Stats
 import Prettyprinter qualified as P
 import Prettyprinter.Render.Terminal qualified as P
 import System.Directory
 import System.Mem (performMajorGC)
 import GHC.Clock (getMonotonicTime)
-import System.FilePath ((</>))
-import System.FilePath.Find qualified as Find
 
 --------------------------------------------------------------------------------
 -- Config
@@ -83,37 +93,87 @@ type Logger = "logName" :? T.Text -> P.Doc P.AnsiStyle -> IO ()
 -- Entrypoint
 index :: Config -> Logger -> Reporter -> TS.DbBuilder IO a -> IO a
 index config logger reporter builder = do
-  run <- validate config logger
-  run config.indexedModules reporter builder
+  checked <- validate config logger
+  runChecked checked noStore config.indexedModules reporter builder
 
--- Check the complete library set before the caller mutates the database.
--- The returned action uses exactly the paths and policies we checked.
-validate :: Config -> Logger -> IO (M.Map TS.SourceModule T.Text -> Reporter -> TS.DbBuilder IO a -> IO a)
+-- | A configuration whose libraries have been checked.
+data Checked = Checked
+  { -- | In dependency order.
+    libraries :: [Library],
+    -- | Agda loads some dependency from outside the configuration, so hashes
+    -- of configured sources do not describe what is loaded.
+    reusable :: Bool,
+    definitionTimeout :: Maybe Double,
+    logger :: Logger
+  }
+
+data Library = Library
+  { libName :: LibName,
+    directory :: FilePath,
+    policy :: TransparentDefPolicy,
+    agdaLibHash :: Hash,
+    modules :: [ModuleFile]
+  }
+
+data ModuleFile = ModuleFile
+  { moduleName :: T.Text,
+    file :: FilePath,
+    hash :: Hash
+  }
+
+checkedLibraries :: Checked -> [Core.LibName]
+checkedLibraries checked = map coreLibName checked.libraries
+
+coreLibName :: Library -> Core.LibName
+coreLibName lib = Core.LibName (T.pack (prettyShow lib.libName))
+
+sourceModule :: Library -> ModuleFile -> TS.SourceModule
+sourceModule lib m = TS.SourceModule (coreLibName lib) (Core.ModuleName m.moduleName)
+
+-- | Check the complete library set before the caller mutates the database.
+-- 'runChecked' uses exactly the paths, policies and source hashes read here.
+validate :: Config -> Logger -> IO Checked
 validate config logger = do
   primLibConfig <- loadPrimLibConfig
   let libConfigs = primLibConfig : config.libraryConfigs
-  checkDependencies logger libConfigs
-  pure (runIndex config.definitionTimeout libConfigs logger)
-
-runIndex :: Maybe Double -> [LibraryConfig] -> Logger -> M.Map TS.SourceModule T.Text -> Reporter -> TS.DbBuilder IO a -> IO a
-runIndex definitionTimeout libConfigs logger indexedModules reporter builder = do
-  -- each library is traversed twice for lower memory residency
-  (transparentDefs, moduleOrigins) <-
-    flip foldMap libConfigs \config -> foldLibrarySources reporter Collect config.path \_ ->
-      (,)
-        <$> collectTransparentDefs logger config.transparentDefPolicy
-        <*> collectModuleOrigins
-  builder <-
-    foldM
-      ( \builder libConfig -> foldLibrarySources reporter Translate libConfig.path \library -> do
-          let reportStep = reporter . Event library Translate
-              config = Transl.Config {..}
-          Foldl.premapM (translate config indexedModules library) do
-            Foldl.hoists liftIO (Foldl.duplicateM builder)
+  (libFiles, mismatches) <- checkDependencies logger libConfigs
+  libraries <- for (zip libConfigs libFiles) \(libConfig, lib) -> do
+    files <- libraryFiles lib
+    modules <- for (sortOn snd files) \(name, file) -> do
+      hash <- hashTextFile (mkAbsolute file)
+      pure ModuleFile {moduleName = T.pack name, ..}
+    agdaLibHash <- hashText . TL.fromStrict <$> TIO.readFile lib._libFile
+    pure
+      ( lib,
+        Library
+          { libName = lib._libName,
+            directory = libConfig.path,
+            policy = libConfig.transparentDefPolicy,
+            ..
+          }
       )
-      builder
-      libConfigs
-  extractM builder
+  pure
+    Checked
+      { libraries = dependencyOrder libraries,
+        reusable = null mismatches,
+        definitionTimeout = config.definitionTimeout,
+        logger
+      }
+
+-- | Order libraries so that each follows the libraries it depends on,
+-- otherwise keeping the configured order. The builtins come first.
+dependencyOrder :: [(AgdaLibFile, Library)] -> [Library]
+dependencyOrder [] = []
+dependencyOrder (builtins : libs) = snd builtins : go libs
+  where
+    go [] = []
+    go pending = case partition ready pending of
+      (first : others, blocked) -> snd first : go (others ++ blocked)
+      -- a dependency cycle: Agda reports it when it matters
+      ([], _) -> map snd pending
+      where
+        ready (lib, _) =
+          all (\dep -> null (findLib' (._libName) dep (map fst pending))) lib._libDepends
 
 -- | Version of the Agda library Aegle is built against. Interfaces are read
 -- and written by this version, not by an external @agda@ executable.
@@ -123,7 +183,7 @@ agdaVersion = Agda.Version.version
 -- | Fail if a configured library depends on an unconfigured one or two
 -- libraries define the same module, and warn if
 -- Agda would load a dependency from a different location than configured.
-checkDependencies :: Logger -> [LibraryConfig] -> IO ()
+checkDependencies :: Logger -> [LibraryConfig] -> IO ([AgdaLibFile], [DependencyMismatch])
 checkDependencies logger libConfigs = do
   (libFiles, installed) <- readLibraryFiles $ map (.path) libConfigs
   case missingDependencies libFiles of
@@ -133,7 +193,8 @@ checkDependencies logger libConfigs = do
   case duplicateModules modules of
     [] -> pure ()
     dups -> throwIO $ DuplicateModules dups
-  for_ (dependencyMismatches libFiles installed) \m ->
+  let mismatches = dependencyMismatches libFiles installed
+  for_ mismatches \m ->
     logger ! defaults $
       P.annotate (P.color P.Yellow) "WARNING:"
         P.<+> P.pretty (prettyShow m.dependent)
@@ -143,6 +204,8 @@ checkDependencies logger libConfigs = do
         P.<+> P.pretty m.resolved
         P.<+> "but the configuration indexes"
         P.<+> P.pretty m.configured
+        P.<> ". Every module is indexed again."
+  pure (libFiles, mismatches)
 
 loadPrimLibConfig :: IO LibraryConfig
 loadPrimLibConfig = do
@@ -151,49 +214,254 @@ loadPrimLibConfig = do
   pure LibraryConfig {..}
 
 --------------------------------------------------------------------------------
--- Module provenance
+-- Driver
 
--- FIXME: false assumption: module name uniquely determins library name
-collectModuleOrigins :: Foldl.FoldM TCM Source [(ModuleName, LibName)]
-collectModuleOrigins = flip foldMapM pure \src ->
-  if importOnly src
-    then pure mempty
-    else withModuleInfo src \modInfo -> do
-    -- cubical is not yet supported
-    ifJustM (useTC (stPragmaOptions . lensOptCubical)) (\_ -> pure mempty) do
-      let modName = modInfo.miInterface.iModuleName
-          libName = case src.srcProjectLibs of
-            [libFile] -> libFile._libName
-            _ -> error "TODO: collectModuleOrigins"
-      pure [(modName, libName)]
+-- | State of one indexing run.
+data Run = Run
+  { checked :: Checked,
+    store :: Store,
+    reporter :: Reporter,
+    -- | Hashes and rows of the current sources.
+    graph :: IORef Graph,
+    keys :: IORef (M.Map T.Text Hash),
+    -- | Transparent definitions of all current records, by home module.
+    transparent :: IORef (M.Map T.Text (S.Set TransparentKey)),
+    -- | Fingerprints of the modules in the database.
+    indexed :: IORef (M.Map TS.SourceModule T.Text),
+    -- | Every configured top-level module.
+    files :: M.Map T.Text (Library, ModuleFile),
+    -- | The library of every indexed top-level module.
+    origins :: M.Map T.Text LibName,
+    -- | 'transparentKey' of the functions met so far; rendering names is slow.
+    memo :: IORef (M.Map QName (Maybe TransparentKey)),
+    agda :: AgdaSession
+  }
+
+-- | Index the libraries one at a time: collect each library, then translate
+-- it. Modules whose sources, imports and transparent definitions are
+-- unchanged are not loaded. A final pass translates again the modules of
+-- earlier libraries in which a later library made a definition transparent.
+runChecked ::
+  Checked ->
+  Store ->
+  -- | Fingerprints of the modules already in the database.
+  M.Map TS.SourceModule T.Text ->
+  Reporter ->
+  TS.DbBuilder IO a ->
+  IO a
+runChecked checked store indexedModules reporter (Foldl.FoldM step begin done) = do
+  run <- newRun checked store indexedModules reporter
+  acc <- newIORef =<< begin
+  let emit fragment = readIORef acc >>= \a -> step a fragment >>= writeIORef acc
+  for_ checked.libraries \lib -> do
+    collectLibrary run lib
+    translateLibrary run emit True lib
+    run.store.libraryFinished (coreLibName lib) (map (sourceModule lib) lib.modules)
+  -- the last library cannot have been translated too early
+  for_ (drop 1 (reverse checked.libraries)) (translateLibrary run emit False)
+  done =<< readIORef acc
+
+newRun :: Checked -> Store -> M.Map TS.SourceModule T.Text -> Reporter -> IO Run
+newRun checked store indexedModules reporter = do
+  stored <- if checked.reusable then store.loadMetadata else pure mempty
+  let sources = [(lib, m) | lib <- checked.libraries, m <- lib.modules]
+      nodes =
+        M.fromList
+          [ ( m.moduleName,
+              combineHashes
+                [ hashShown (indexFormatVersion, agdaVersion, coreLibName lib, m.moduleName),
+                  lib.agdaLibHash,
+                  m.hash
+                ]
+            )
+          | (lib, m) <- sources
+          ]
+      rows =
+        M.fromList
+          [ (m.moduleName, row)
+          | (lib, m) <- sources,
+            Just row <- [decodeRow =<< M.lookup (sourceModule lib m) stored],
+            row.sourceHash == m.hash
+          ]
+  graph <- newIORef Graph {nodes, rows}
+  keys <- newIORef mempty
+  transparent <- newIORef mempty
+  indexed <- newIORef (if checked.reusable then indexedModules else mempty)
+  memo <- newIORef mempty
+  agda <- newAgdaSession
+  let run =
+        Run
+          { store = if checked.reusable then store else store {saveMetadata = \_ _ -> pure ()},
+            origins =
+              M.fromList
+                [ (m.moduleName, lib.libName)
+                | (lib, m) <- sources,
+                  maybe True (not . (.cubical)) ((.collected) =<< M.lookup m.moduleName rows)
+                ],
+            files = M.fromList [(m.moduleName, (lib, m)) | (lib, m) <- sources],
+            ..
+          }
+  for_ sources \(lib, m) ->
+    currentRecord run lib m >>= traverse_ (addTransparent run)
+  pure run
+
+moduleKey :: Run -> T.Text -> IO (Maybe Hash)
+moduleKey run m = do
+  graph <- readIORef run.graph
+  memo <- readIORef run.keys
+  let (key, memo') = closureKey graph memo m
+  writeIORef run.keys memo'
+  pure key
+
+-- | The stored collection result of a module, if it is still current.
+currentRecord :: Run -> Library -> ModuleFile -> IO (Maybe Collected)
+currentRecord run lib m = do
+  graph <- readIORef run.graph
+  key <- moduleKey run m.moduleName
+  pure do
+    record <- (.collected) =<< M.lookup m.moduleName graph.rows
+    -- a file of bare imports is never loaded, so only its source matters
+    unless record.importOnly do
+      stamp <- stampOf (hashShown lib.policy) <$> key
+      guard (record.stamp == stamp)
+    pure record
+
+addTransparent :: Run -> Collected -> IO ()
+addTransparent run record =
+  modifyIORef' run.transparent \transparent ->
+    foldl'
+      (\t k -> M.insertWith S.union k.home (S.singleton k) t)
+      transparent
+      (S.toList record.transparent)
+
+saveRow :: Run -> TS.SourceModule -> Row -> IO ()
+saveRow run key row = do
+  modifyIORef' run.graph \Graph {..} ->
+    Graph {rows = M.insert (coerce key.moduleName) row rows, ..}
+  run.store.saveMetadata key (encodeRow row)
+
+--------------------------------------------------------------------------------
+-- Collection
+
+collectLibrary :: Run -> Library -> IO ()
+collectLibrary run lib = withLibraryEvents run lib Collect (length lib.modules) \report -> do
+  let total = length lib.modules
+  for_ (zip [1 ..] lib.modules) \(i, m) ->
+    currentRecord run lib m >>= \case
+      Just _ -> report $ ModuleCached i total m.file
+      Nothing -> do
+        report $ ModuleStarted i total m.file
+        start <- getMonotonicTime
+        record <- collectModule run lib m
+        end <- getMonotonicTime
+        report $
+          if record.importOnly
+            then ModuleSkipped i total m.file (end - start)
+            else ModuleFinished i total m.file (end - start)
+  records <- for lib.modules (currentRecord run lib)
+  case lib.policy of
+    AllExcept opaques -> do
+      let unmatched = opaques S.\\ foldMap (.excluded) (catMaybes records)
+      unless (S.null unmatched) $
+        run.checked.logger ! defaults $
+          P.annotate (P.color P.Yellow) "WARNING:"
+            P.<+> "Unmatched exclusions found:"
+            P.<+> P.pretty (T.intercalate ", " (S.toList unmatched))
+    None -> pure ()
+
+-- | Load a module, decide the transparency of its public names and save its
+-- record, together with the imports of every module loaded on the way.
+collectModule :: Run -> Library -> ModuleFile -> IO Collected
+collectModule run lib m = inLibrary run.agda lib do
+  withModuleContext (libraryText lib) Collect m.file do
+    src <- parseFile m.file
+    (cubical, decided, imports) <-
+      if isImportOnly src
+        then pure (False, mempty, importedModules src)
+        else do
+          (cubical, decided) <- withModuleInfo src \modInfo -> do
+            -- cubical is not yet supported
+            cubical <- isJust <$> useTC (stPragmaOptions . lensOptCubical)
+            decided <-
+              if cubical
+                then pure mempty
+                else case lib.policy of
+                  None -> pure mempty
+                  AllExcept opaques -> decideAllTransparency run.checked.logger opaques modInfo
+            pure (cubical, decided)
+          saveVisitedImports run
+          graph <- liftIO $ readIORef run.graph
+          imports <- case M.lookup m.moduleName graph.rows of
+            Just row -> pure row.imports
+            Nothing -> aegleError $ pure "the loaded module was not recorded"
+          pure (cubical, decided, imports)
+    -- keep imports already recorded, so that stamps computed from them stay valid
+    known <- liftIO $ M.lookup m.moduleName . (.rows) <$> readIORef run.graph
+    let (transparentNames, excluded) = decided
+    transparent <- for (S.toList transparentNames) (transparentKey run)
+    liftIO do
+      let row collected =
+            Row {sourceHash = m.hash, imports = maybe imports (.imports) known, collected}
+      -- the imports are needed for the stamp
+      modifyIORef' run.graph \Graph {..} ->
+        Graph {rows = M.insert m.moduleName (row Nothing) rows, ..}
+      key <- moduleKey run m.moduleName
+      let record =
+            Collected
+              { stamp = maybe 0 (stampOf (hashShown lib.policy)) key,
+                cubical,
+                importOnly = isImportOnly src,
+                transparent = S.fromList (catMaybes transparent),
+                excluded = S.map (T.pack . prettyShow) excluded
+              }
+      saveRow run (sourceModule lib m) (row (Just record))
+      addTransparent run record
+      pure record
+
+-- | Record the imports of every loaded module that has no current row.
+saveVisitedImports :: Run -> TCM ()
+saveVisitedImports run = do
+  visited <- getVisitedModules
+  for_ (M.toList visited) \(top, info) -> do
+    let name = coerce (translateTopLevelModuleName top)
+        iface = info.miInterface
+    graph <- liftIO $ readIORef run.graph
+    unless (M.member name graph.rows) $
+      for_ (M.lookup name run.files) \(lib, m) -> do
+        unless (iSourceHash iface == m.hash) $
+          aegleError $
+            pure "a source file changed during indexing; run the indexer again"
+        liftIO $
+          saveRow run (sourceModule lib m) $
+            Row
+              { sourceHash = m.hash,
+                imports = [coerce (translateTopLevelModuleName i) | (i, _) <- iImportedModules iface],
+                collected = Nothing
+              }
+
+transparentKey :: Run -> QName -> TCM (Maybe TransparentKey)
+transparentKey run q = pure do
+  (home, _) <- topLevelModuleOf run.files (qnameModule q)
+  pure
+    TransparentKey
+      { home,
+        name = T.pack (prettyShow q),
+        position = maybe 0 (fromIntegral . posPos) (rStart (nameBindingSite (qnameName q)))
+      }
+
+libraryText :: Library -> T.Text
+libraryText lib = T.pack (prettyShow lib.libName)
 
 --------------------------------------------------------------------------------
 -- Transparent definitions
 
-collectTransparentDefs ::
-  Logger ->
-  TransparentDefPolicy ->
-  Foldl.FoldM TCM Source (S.Set QName)
-collectTransparentDefs logger = \case
-  None -> mempty
-  AllExcept opaques ->
-    foldMapM (decideAllTransparency logger opaques) \(transps, excluded) -> do
-      let unmatched = opaques S.\\ S.map (T.pack . prettyShow) excluded
-      unless (S.null unmatched) do
-        aegleWarning
-          $ vsep ["Unmatched exclusions found", prettyList_ (pretty <$> S.toList unmatched)]
-      pure transps
-
+-- | The transparent and the excluded public names of the loaded module.
 decideAllTransparency ::
   Logger ->
   OpaqueDefNames ->
-  Source ->
+  ModuleInfo ->
   TCM (S.Set QName, S.Set QName)
-decideAllTransparency logger opaques src
-  | importOnly src = pure mempty
-  | otherwise = withModuleInfo src \modInfo -> do
-  -- cubical is not yet supported
-  ifJustM (useTC (stPragmaOptions . lensOptCubical)) (\_ -> pure mempty) do
+decideAllTransparency logger opaques modInfo = do
     -- TODO: share pubNames with decideNameOriginFold?
     let pubNames = collectPublicNames modInfo.miInterface.iInsideScope
     flip foldMap pubNames \pubName -> do
@@ -237,148 +505,233 @@ decideAllTransparency logger opaques src
 --------------------------------------------------------------------------------
 -- Translation
 
--- | Translate a module unless it is already indexed with the same fingerprint.
-translate ::
-  Transl.Config ->
-  M.Map TS.SourceModule T.Text ->
-  -- | Library name
-  T.Text ->
-  Source ->
-  TCM TS.ModuleFragment
-translate config indexed library src
-  | importOnly src = pure (importOnlyFragment library src indexed)
-  | otherwise = withModuleInfo src \modInfo -> runTransl config do
-  let iface = modInfo.miInterface
-      fingerprint = moduleFingerprint iface
-      source =
-        TS.SourceModule (Core.LibName library) (translateTopLevelModuleName iface.iTopLevelModuleName)
-  content <-
-    if M.lookup source indexed == Just fingerprint
-      then pure Nothing
-      else -- cubical is not yet supported
-        ifJustM (useTC (stPragmaOptions . lensOptCubical)) (\_ -> pure $ Just mempty) do
-          Just <$> translateScope iface.iInsideScope
-  pure TS.ModuleFragment {..}
+translateLibrary :: Run -> (TS.ModuleFragment -> IO ()) -> Bool -> Library -> IO ()
+translateLibrary run emit firstPass lib = do
+  graph <- readIORef run.graph
+  transparent <- readIORef run.transparent
+  indexed <- readIORef run.indexed
+  planned <- for lib.modules \m -> do
+    record <- currentRecord run lib m
+    key <- moduleKey run m.moduleName
+    let fingerprint = case (record, key) of
+          (Just r, _) | r.importOnly -> Just importOnlyFingerprint
+          (_, Just k) ->
+            Just (keyFingerprint run.checked.reusable (fingerprintOf graph transparent m.moduleName k))
+          _ -> Nothing
+        current = isJust fingerprint && M.lookup (sourceModule lib m) indexed == fingerprint
+    pure (m, record, fromMaybe "uncached" fingerprint, current)
+  -- the second pass visits only what changed, and reports nothing otherwise
+  let visited
+        | firstPass = planned
+        | otherwise = [p | p@(_, _, _, False) <- planned]
+      total = length visited
+  unless (not firstPass && total == 0) $
+    withLibraryEvents run lib Translate total \report ->
+      for_ (zip [1 ..] visited) \(i, (m, record, fingerprint, current)) -> do
+        let key = sourceModule lib m
+            send content =
+              withBuilderContext (libraryText lib) Translate m.file $
+                emit TS.ModuleFragment {source = key, fingerprint, content}
+        if current
+          then do
+            report $ ModuleCached i total m.file
+            send Nothing
+          else do
+            report $ ModuleStarted i total m.file
+            start <- getMonotonicTime
+            let skipped = maybe False (.importOnly) record
+            content <-
+              if skipped || maybe False (.cubical) record
+                then pure mempty
+                else translateModule run lib m report
+            send (Just content)
+            modifyIORef' run.indexed (M.insert key fingerprint)
+            end <- getMonotonicTime
+            report $
+              if skipped
+                then ModuleSkipped i total m.file (end - start)
+                else ModuleFinished i total m.file (end - start)
+
+translateModule :: Run -> Library -> ModuleFile -> (Step -> IO ()) -> IO TS.LibraryFragment
+translateModule run lib m reportStep = inLibrary run.agda lib do
+  withModuleContext (libraryText lib) Translate m.file do
+    src <- parseFile m.file
+    withModuleInfo src \modInfo -> do
+      transparentDefs <- visibleTransparentDefs run
+      let config =
+            Transl.Config
+              { transparentDefs,
+                moduleOrigins = run.origins,
+                reportStep,
+                definitionTimeout = run.checked.definitionTimeout
+              }
+      runTransl config do
+        -- cubical is not yet supported
+        ifJustM (useTC (stPragmaOptions . lensOptCubical)) (\_ -> pure mempty) do
+          translateScope modInfo.miInterface.iInsideScope
+
+-- | The loaded definitions that are transparent.
+visibleTransparentDefs :: Run -> TCM (S.Set QName)
+visibleTransparentDefs run = do
+  transparent <- liftIO $ readIORef run.transparent
+  imported <- useTC stImports
+  local <- getSignature
+  let defs = HM.toList (imported ^. sigDefinitions) ++ HM.toList (local ^. sigDefinitions)
+  S.fromList <$> forMaybe defs \(q, def) -> case def.theDef of
+    FunctionDefn {}
+      | Just (home, _) <- topLevelModuleOf run.files (qnameModule q),
+        Just ks <- M.lookup home transparent -> do
+          memo <- liftIO $ readIORef run.memo
+          key <- case M.lookup q memo of
+            Just key -> pure key
+            Nothing -> do
+              key <- transparentKey run q
+              liftIO $ modifyIORef' run.memo (M.insert q key)
+              pure key
+          pure (q <$ mfilter (`S.member` ks) key)
+    _ -> pure Nothing
 
 -- | Version of the translation. Increase it whenever a change to Aegle can
 -- change the database content produced for an unchanged module.
 indexFormatVersion :: Int
 indexFormatVersion = 1
 
--- | A file of bare @import@s has no definitions and no interface. Recording it
--- keeps the module in the index. A later definition changes this fingerprint.
-importOnlyFragment :: T.Text -> Source -> M.Map TS.SourceModule T.Text -> TS.ModuleFragment
-importOnlyFragment library src indexed =
-  TS.ModuleFragment
-    { source,
-      fingerprint,
-      content =
-        if M.lookup source indexed == Just fingerprint
-          then Nothing
-          else Just mempty
-    }
-  where
-    source =
-      TS.SourceModule
-        (Core.LibName library)
-        (translateTopLevelModuleName src.srcModuleName)
-    fingerprint = importOnlyFingerprint
+-- | A fingerprint marked @uncached@ never equals one of a later run that may
+-- reuse fingerprints.
+keyFingerprint :: Bool -> Hash -> T.Text
+keyFingerprint reusable key =
+  fingerprintText ((if reusable then "key " else "uncached ") <> T.pack (show key))
 
+-- | A file of bare @import@s has no definitions and no interface. Recording it
+-- keeps the module in the index.
 importOnlyFingerprint :: T.Text
-importOnlyFingerprint =
+importOnlyFingerprint = fingerprintText "import-only"
+
+fingerprintText :: T.Text -> T.Text
+fingerprintText what =
   T.intercalate
     ";"
     [ "format " <> T.pack (show indexFormatVersion),
       "agda " <> T.pack agdaVersion,
-      "import-only"
+      what
     ]
 
+-- | The declarations of a file, inside its own @module@ wrapper. OPTIONS
+-- pragmas live in 'C.modPragmas' and are not included.
+topDeclarations :: Source -> [C.Declaration]
+topDeclarations src = case C.modDecls src.srcModule of
+  [C.Module _ _ _ _ ds] -> ds
+  ds -> ds
+
 -- | True when every declaration is a bare @import@. @open import@ can
--- re-export, so it is typechecked. The file's own @module@ wrapper is opened
--- first; OPTIONS pragmas live in 'C.modPragmas' and do not count.
-importOnly :: Source -> Bool
-importOnly src = case body of
+-- re-export, so it is typechecked.
+isImportOnly :: Source -> Bool
+isImportOnly src = case topDeclarations src of
   [] -> False
   ds -> all bareImport ds
   where
-    body = case C.modDecls src.srcModule of
-      [C.Module _ _ _ _ ds] -> ds
-      ds -> ds
     bareImport (C.Import C.DontOpen _ _ _ _) = True
     bareImport _ = False
 
--- | Agda's full interface hash covers the module source and, transitively,
--- the hashes of all imported modules.
-moduleFingerprint :: Interface -> T.Text
-moduleFingerprint iface =
-  T.intercalate
-    ";"
-    [ "format " <> T.pack (show indexFormatVersion),
-      "agda " <> T.pack agdaVersion,
-      "interface " <> T.pack (show (iFullHash iface))
-    ]
+importedModules :: Source -> [T.Text]
+importedModules src =
+  [T.pack (prettyShow name) | C.Import _ _ name _ _ <- topDeclarations src]
+
+--------------------------------------------------------------------------------
+-- Agda sessions
+
+-- | Every file is checked in a fresh type-checking state, so that one file's
+-- imports do not accumulate into the next. The decoded interfaces are carried
+-- over while the heap is small enough, so that they are not read again.
+data AgdaSession = AgdaSession
+  { persistent :: IORef (Maybe PersistentTCState),
+    -- | The state after setting up the library that was used last.
+    setup :: IORef (Maybe (LibName, TCState)),
+    cacheLimit :: Word64
+  }
+
+newAgdaSession :: IO AgdaSession
+newAgdaSession = do
+  persistent <- newIORef Nothing
+  setup <- newIORef Nothing
+  -- in blocks of 4 KiB; 0 means no limit
+  maxHeap <- (* 4096) . fromIntegral . maxHeapSize <$> getGCFlags
+  let limit = 3 * 1024 * 1024 * 1024
+      cacheLimit = if maxHeap == 0 then limit else min limit (maxHeap `div` 2)
+  pure AgdaSession {..}
+
+inLibrary :: AgdaSession -> Library -> TCM a -> IO a
+inLibrary session lib act = withCurrentDirectory lib.directory do
+  baseline <-
+    readIORef session.setup >>= \case
+      Just (name, baseline) | name == lib.libName -> pure baseline
+      _ -> do
+        state <-
+          readIORef session.persistent
+            >>= maybe initStateIO (pure . initStateFromPersistentState)
+        (_, baseline) <- runTCM initEnv state (setUpLibrary lib)
+        writeIORef session.setup (Just (lib.libName, baseline))
+        writeIORef session.persistent (Just baseline.stPersistentState)
+        pure baseline
+  carried <- fromMaybe baseline.stPersistentState <$> readIORef session.persistent
+  let start =
+        baseline
+          { stPersistentState =
+              carried
+                { stPersistentOptions = baseline.stPersistentState.stPersistentOptions,
+                  stDecodedModules =
+                    M.union carried.stDecodedModules baseline.stPersistentState.stDecodedModules
+                }
+          }
+  (result, after) <- runTCM initEnv start act
+  writeIORef session.persistent . Just =<< trimCache session after.stPersistentState
+  pure result
+
+setUpLibrary :: Library -> TCM ()
+setUpLibrary lib = do
+  (Right (_, opts), _) <- pure $ runOptM $ parseBackendOptions [] [] defaultOptions
+  setCommandLineOptions =<< addTrustedExecutables opts
+  AgdaLibFile {_libPragmas = libOpts} <-
+    libToTCM (getAgdaLibFile lib.directory) >>= \case
+      [file] -> pure file
+      [] -> aegleError $ pure "No libraries found to index"
+      _ -> __IMPOSSIBLE__
+  checkAndSetOptionsFromPragma libOpts
+  importPrimitiveModules
+
+-- | Drop the decoded interfaces if the live heap exceeds the limit. Without
+-- RTS statistics the heap cannot be measured and nothing is kept.
+trimCache :: AgdaSession -> PersistentTCState -> IO PersistentTCState
+trimCache session state = do
+  enabled <- getRTSStatsEnabled
+  let large = (> session.cacheLimit) . gcdetails_live_bytes . gc <$> getRTSStats
+  drop' <-
+    if enabled
+      then
+        large >>= \case
+          False -> pure False
+          -- the figure may predate a collection of the old generation
+          True -> performMajorGC *> large
+      else pure True
+  if drop'
+    then do
+      when enabled performMajorGC
+      pure state {stDecodedModules = mempty}
+    else pure state
 
 --------------------------------------------------------------------------------
 -- Utils
 
--- | Fold over the source files of a library, reporting progress and
--- annotating failures with the library, phase and source file. The fold is
--- given the library name.
-foldLibrarySources ::
-  Reporter ->
-  Phase ->
-  FilePath ->
-  (T.Text -> Foldl.FoldM TCM Source r) ->
-  IO r
-foldLibrarySources reporter phase libPath mkFold = withCurrentDirectory libPath do
-  (Right (_, opts), _) <- pure $ runOptM $ parseBackendOptions [] [] defaultOptions
-  runTCMTop' do
-    setCommandLineOptions =<< addTrustedExecutables opts
-    AgdaLibFile {_libName = libName, _libIncludes = paths, _libPragmas = libOpts} <-
-      libToTCM (getAgdaLibFile libPath) >>= \case
-        [file] -> pure file
-        [] -> aegleError "No libraries found to index"
-        _ -> __IMPOSSIBLE__
-    let library = T.pack $ prettyShow libName
-        report = liftIO . reporter . Event library phase
-    checkAndSetOptionsFromPragma libOpts
-    importPrimitiveModules
-    -- One import closure is already about 3.5 GiB. Restoring this state and
-    -- collecting before every file keeps the next load from allocating a
-    -- second copy under @-M8g@.
-    baseline <- getTC
-
-    files <-
-      liftIO $ sort . map Find.infoPath <$> do
-        foldMap (findWithInfo (pure True) (hasAgdaExtension <$> Find.filePath)) paths
-
-    let total = length files
-        reportModule :: (Int, FilePath) -> (Source -> TCM a) -> TCM a
-        reportModule (i, file) act = do
-          putTC baseline
-          liftIO performMajorGC
-          withModuleContext library phase (libPath </> file) do
-            report $ ModuleStarted i total file
-            start <- liftIO getMonotonicTime
-            src <- parseFile file
-            result <- act src
-            end <- liftIO getMonotonicTime
-            let elapsed = end - start
-            report $
-              if importOnly src
-                then ModuleSkipped i total file elapsed
-                else ModuleFinished i total file elapsed
-            pure result
-    start <- liftIO getMonotonicTime
-    report $ LibraryStarted total
-    result <- case mkFold library of
-      Foldl.FoldM step begin done ->
-        Foldl.foldM
-          (Foldl.FoldM (\acc src -> reportModule src (step acc)) begin done)
-          (zip [1 ..] files)
-    end <- liftIO getMonotonicTime
-    report $ LibraryFinished total (end - start)
-    pure result
+-- | Report the start and end of a phase of a library.
+withLibraryEvents :: Run -> Library -> Phase -> Int -> ((Step -> IO ()) -> IO r) -> IO r
+withLibraryEvents run lib phase total act = do
+  let report = run.reporter . Event (libraryText lib) phase
+  start <- getMonotonicTime
+  report $ LibraryStarted total
+  result <- act report
+  end <- getMonotonicTime
+  report $ LibraryFinished total (end - start)
+  pure result
 
 parseFile :: FilePath -> TCM Source
 parseFile file = do
@@ -394,9 +747,3 @@ withModuleInfo src act = do
       modInfo <- getNonMainModuleInfo modName (Just src)
       setInterface modInfo.miInterface
       act modInfo
-
-extractM :: (Monad m) => Foldl.FoldM m a r -> m r
-extractM (Foldl.FoldM _ begin done) = begin >>= done
-
-foldMapM :: (Monad m, Monoid w) => (a -> m w) -> (w -> m b) -> Foldl.FoldM m a b
-foldMapM f g = Foldl.FoldM (\acc x -> (acc <>) <$!> f x) (pure mempty) g

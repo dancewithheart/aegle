@@ -5,6 +5,11 @@ module Aegle.Database.Backend.PostgreSQL
   ( BuildMode (..),
     SettingsChanged (..),
     prepareBuild,
+    LibrariesRemoved (..),
+    beginRun,
+    loadModuleMetadata,
+    saveModuleMetadata,
+    finishLibrary,
     indexStatus,
     newDbBuilder,
     HealthCheck (..),
@@ -175,8 +180,9 @@ nonNullResultHeadTagEnc = Encoders.nonNullable $ encodeResultHeadTag >$< Encoder
 -- Build operation
 
 -- | 'Fresh' discards the database content. 'Resume' keeps every module whose
--- indexing completed, provided the settings are unchanged.
-data BuildMode = Fresh | Resume | AppendLibraries [T.Text]
+-- indexing completed, provided the settings are unchanged. 'ResumeAccepting'
+-- also accepts the listed older forms of the settings and replaces them.
+data BuildMode = Fresh | Resume | ResumeAccepting [T.Text]
   deriving stock (Eq, Show)
 
 -- | Resuming was requested, but the database was built with other settings
@@ -198,11 +204,11 @@ instance Exception SettingsChanged where
 prepareBuild :: Connection -> BuildMode -> T.Text -> IO (M.Map SourceModule T.Text)
 prepareBuild conn mode settings = case mode of
   Fresh -> orThrow $ flip run conn $ transactionNoRetry ReadCommitted Write do
-    Tx.sql "TRUNCATE library_items, exports, indexed_modules RESTART IDENTITY;"
+    Tx.sql "TRUNCATE library_items, exports, indexed_modules, module_metadata, indexed_libraries, index_run RESTART IDENTITY;"
     Tx.statement settings storeSettings
     pure mempty
   Resume -> resumeWith []
-  AppendLibraries previous -> resumeWith previous
+  ResumeAccepting previous -> resumeWith previous
   where
     -- A legacy index has no module fingerprints. Never certify its rows
     -- from the current source tree or delete them during final cleanup.
@@ -244,10 +250,102 @@ loadSettings =
 loadIndexedModules :: Statement () (M.Map SourceModule T.Text)
 loadIndexedModules =
   refineResult
-    (fmap M.fromList . traverse (bitraverse decodeSourceModule pure) . V.toList)
+    decodeSourceModuleMap
     [vectorStatement|
       SELECT source_module :: text, fingerprint :: text FROM indexed_modules
     |]
+
+-- | A library that was completely indexed before is missing from the
+-- configuration, so the final cleanup would delete it.
+newtype LibrariesRemoved = LibrariesRemoved [LibName]
+  deriving stock (Show)
+
+instance Exception LibrariesRemoved where
+  displayException (LibrariesRemoved libs) =
+    unlines
+      [ "Cannot resume: these indexed libraries are not configured: "
+          <> T.unpack (T.intercalate ", " (coerce libs)),
+        "Add them to the configuration, or use a separate database. Only --fresh discards them."
+      ]
+
+-- | Start a run that indexes the given libraries: mark every library
+-- incomplete and the final cleanup unconfirmed. Throws 'LibrariesRemoved',
+-- changing nothing, if a completely indexed library is not among them.
+-- Call after 'prepareBuild'.
+beginRun :: Connection -> [LibName] -> IO ()
+beginRun conn configured = do
+  removed <- orThrow $ flip run conn $ transaction ReadCommitted Write do
+    Tx.sql "LOCK TABLE indexed_libraries IN EXCLUSIVE MODE"
+    removed <-
+      Tx.statement
+        (V.fromList (coerce configured))
+        [vectorStatement|
+          SELECT library :: text FROM indexed_libraries
+          WHERE NOT (library = ANY ($1 :: text[]))
+          ORDER BY 1
+        |]
+    when (V.null removed) do
+      Tx.sql
+        """
+        UPDATE indexed_libraries SET complete = false;
+        INSERT INTO index_run (cleaned_up_at) VALUES (NULL)
+        ON CONFLICT (id) DO UPDATE SET cleaned_up_at = NULL;
+        """
+    pure removed
+  unless (V.null removed) do
+    throwIO $ LibrariesRemoved $ coerce $ V.toList removed
+
+loadModuleMetadata :: Connection -> IO (M.Map SourceModule T.Text)
+loadModuleMetadata conn =
+  orThrow $ flip run conn $ statement () $
+    refineResult
+      decodeSourceModuleMap
+      [vectorStatement|
+        SELECT source_module :: text, metadata :: text FROM module_metadata
+      |]
+
+saveModuleMetadata :: Connection -> SourceModule -> T.Text -> IO ()
+saveModuleMetadata conn source metadata =
+  orThrow $ flip run conn $
+    statement
+      (encodeSourceModule source, metadata)
+      [resultlessStatement|
+        INSERT INTO module_metadata (source_module, metadata)
+        VALUES ($1 :: text, $2 :: text)
+        ON CONFLICT (source_module) DO UPDATE SET metadata = EXCLUDED.metadata
+      |]
+
+-- | In one transaction, delete the modules of the library that are not listed
+-- and mark the library complete.
+finishLibrary :: Connection -> LibName -> [SourceModule] -> IO ()
+finishLibrary conn library modules =
+  orThrow $ flip run conn $ transaction ReadCommitted Write do
+    Tx.statement
+      (coerce library, V.fromList (map encodeSourceModule modules))
+      [resultlessStatement|
+        WITH
+          i AS (
+            DELETE FROM library_items
+            WHERE split_part(source_module, ';', 1) = $1 :: text
+              AND NOT (source_module = ANY ($2 :: text[]))),
+          e AS (
+            DELETE FROM exports
+            WHERE split_part(source_module, ';', 1) = $1 :: text
+              AND NOT (source_module = ANY ($2 :: text[]))),
+          m AS (
+            DELETE FROM module_metadata
+            WHERE split_part(source_module, ';', 1) = $1 :: text
+              AND NOT (source_module = ANY ($2 :: text[])))
+        DELETE FROM indexed_modules
+        WHERE split_part(source_module, ';', 1) = $1 :: text
+          AND NOT (source_module = ANY ($2 :: text[]))
+      |]
+    Tx.statement
+      (coerce library)
+      [resultlessStatement|
+        INSERT INTO indexed_libraries (library, complete) VALUES ($1 :: text, true)
+        ON CONFLICT (library) DO UPDATE SET complete = true
+      |]
 
 encodeSourceModule :: SourceModule -> T.Text
 encodeSourceModule (SourceModule l m) = coerce l <> ";" <> coerce m
@@ -257,6 +355,9 @@ decodeSourceModule txt = case T.breakOn ";" txt of
   (l, m) | not (T.null l), Just (_, m) <- T.uncons m, not (T.null m) ->
     pure $ SourceModule (coerce l) (coerce m)
   _ -> throwError $ "Bad source module: " <> txt
+
+decodeSourceModuleMap :: V.Vector (T.Text, T.Text) -> Either T.Text (M.Map SourceModule T.Text)
+decodeSourceModuleMap = fmap M.fromList . traverse (bitraverse decodeSourceModule pure) . V.toList
 
 -- Inspect old dumps as well as current databases. Avoid selecting columns
 -- introduced by a migration until the corresponding tables exist.
@@ -283,17 +384,49 @@ indexStatus conn = orThrow $ flip run conn $ transactionNoRetry RepeatableRead R
           FROM library_items i LEFT JOIN indexed_modules m USING (source_module)
           WHERE m.fingerprint IS NULL
           |]
-        completed <- Tx.statement () [vectorStatement|
-          SELECT (split_part(source_module, ';', 1) || ': ' || count(*) || ' fingerprinted modules') :: text
-          FROM indexed_modules GROUP BY split_part(source_module, ';', 1) ORDER BY 1
+        tracked <- Tx.statement () [singletonStatement|
+          SELECT (to_regclass('module_metadata') IS NOT NULL
+              AND to_regclass('indexed_libraries') IS NOT NULL
+              AND to_regclass('index_run') IS NOT NULL) :: boolean
           |]
+        libraries <- if tracked then libraryStatus else
+          V.toList <$> Tx.statement () [vectorStatement|
+            SELECT (split_part(source_module, ';', 1) || ': ' || count(*) || ' fingerprinted modules') :: text
+            FROM indexed_modules GROUP BY split_part(source_module, ';', 1) ORDER BY 1
+            |]
         pure $ ["Resumable schema. Settings " <> maybe "absent." (const "recorded.") settings, missing]
-          <> V.toList completed
+          <> libraries
     pure (V.toList counts <> [exports] <> details)
 
+-- | Completion and module counts per library, and the state of the final
+-- cleanup. Requires the tables of the latest migration.
+libraryStatus :: Tx.Transaction [T.Text]
+libraryStatus = do
+  libraries <- Tx.statement () [vectorStatement|
+    SELECT (library
+        || (CASE WHEN bool_or(complete) THEN ': complete, ' ELSE ': incomplete, ' END)
+        || sum(fingerprinted) || ' fingerprinted modules, '
+        || sum(collected) || ' collected modules') :: text
+    FROM (
+      SELECT split_part(source_module, ';', 1) AS library, false AS complete, 1 AS fingerprinted, 0 AS collected
+      FROM indexed_modules
+      UNION ALL
+      SELECT split_part(source_module, ';', 1), false, 0, 1 FROM module_metadata
+      UNION ALL
+      SELECT library, complete, 0, 0 FROM indexed_libraries
+    ) AS s
+    GROUP BY library ORDER BY library
+    |]
+  confirmed <- Tx.statement () [singletonStatement|
+    SELECT EXISTS (SELECT FROM index_run WHERE cleaned_up_at IS NOT NULL) :: boolean
+    |]
+  pure $ V.toList libraries
+    <> ["Final cleanup of the last run: " <> if confirmed then "confirmed." else "not confirmed."]
+
 -- | Each module is written in one transaction together with its completion
--- record, replacing rows from an earlier indexing of the same module. Modules
--- not seen in this run are deleted at the end.
+-- record, replacing rows from an earlier indexing of the same module, also one
+-- from the same run. Modules not seen in this run are deleted at the end, in
+-- one transaction with the view refresh and the cleanup confirmation.
 newDbBuilder :: Connection -> DbBuilder IO HealthCheck
 newDbBuilder conn = Foldl.FoldM step (pure S.empty) done
   where
@@ -308,12 +441,15 @@ newDbBuilder conn = Foldl.FoldM step (pure S.empty) done
       pure $! S.insert key seen
 
     done seen = orThrow $ flip run conn do
-      statement (V.fromList (S.toList seen)) deleteOtherModules
-      sql
-        """
-        REFRESH MATERIALIZED VIEW exports_unqual;
-        REFRESH MATERIALIZED VIEW exports_qual;
-        """
+      transaction ReadCommitted Write do
+        Tx.statement (V.fromList (S.toList seen)) deleteOtherModules
+        Tx.sql
+          """
+          REFRESH MATERIALIZED VIEW exports_unqual;
+          REFRESH MATERIALIZED VIEW exports_qual;
+          INSERT INTO index_run (cleaned_up_at) VALUES (now())
+          ON CONFLICT (id) DO UPDATE SET cleaned_up_at = now();
+          """
       healthCheck
 
 deleteModule :: Statement T.Text ()
@@ -336,7 +472,9 @@ deleteOtherModules =
         WHERE source_module IS NULL OR NOT (source_module = ANY ($1 :: text[]))),
       e AS (
         DELETE FROM exports
-        WHERE source_module IS NULL OR NOT (source_module = ANY ($1 :: text[])))
+        WHERE source_module IS NULL OR NOT (source_module = ANY ($1 :: text[]))),
+      m AS (
+        DELETE FROM module_metadata WHERE NOT (source_module = ANY ($1 :: text[])))
     DELETE FROM indexed_modules WHERE NOT (source_module = ANY ($1 :: text[]))
   |]
 
