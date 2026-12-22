@@ -120,19 +120,43 @@ Run `aegle status` to inspect the connected database without applying migrations
 It reports declaration counts by library, total exports, and available module
 fingerprints. These counts cannot establish coverage of unvisited source files.
 
-`aegle index CONFIG` resumes by default. Each completed module is stored with
-a fingerprint of its Agda interface, including transitive imports. A file whose
-declarations are only bare `import`s is stored empty and is not typechecked:
-typechecking it would load every imported module into the current state.
-`open import` is still typechecked, because it can re-export names. Append new
-libraries at the end of the list. Keep existing paths, order, transparency
-settings, definition timeout, Agda version and index format unchanged.
-`--resume` remains accepted. A successful pass removes obsolete modules.
-Run only one indexer per database.
+`aegle index CONFIG` resumes by default. Libraries are processed one at a
+time, after the libraries they depend on. Each library is first collected
+(which definitions are transparent, and what each module imports) and then
+translated. Both results are stored per module, so an interrupted run
+continues where it stopped. `--fresh` discards the database content.
+
+An unchanged module is recognised from its sources and is not loaded. A
+module is processed again when one of these changes:
+
+- its source, or the source of a module it imports, directly or indirectly;
+- the name or `.agda-lib` file of a library of one of those modules;
+- for translation, the transparent definitions visible in it. A library that
+  re-exports a module of an earlier library under `transparent_defs: auto`
+  can change these, so earlier modules are then translated again.
+
+Libraries can be added anywhere in the list, and transparency settings and
+paths can change. The definition timeout, Agda version and index format must
+stay the same. A library can be removed only if it never completed, for
+example to recover from a run that ran out of memory. If Agda loads a
+dependency from outside the configuration, every module is processed again.
+A definition that exceeds the time limit stays opaque or missing until its
+module is processed again.
+
+`aegle status` shows, per library, whether it completed and how many modules
+are stored, and whether the final cleanup of the last run was confirmed. Run
+only one indexer per database, and do not edit sources while it runs.
+
+Every module is checked in a fresh Agda state. Decoded interfaces are reused
+while the live heap stays below 3 GiB, or half of the `-M` limit if smaller.
+A file whose declarations are only bare `import`s is not typechecked.
 
 Old indexes without completion records remain searchable. The schema migration
 cannot reconstruct fingerprints. Use another database for a new index or
 explicitly select `aegle index --fresh CONFIG` to discard the existing rows.
+An index with fingerprints from an earlier version of Aegle can be resumed
+with the same or an extended configuration. Its modules are translated once
+more.
 
 The PostgreSQL integration tests run only if `AEGLE_TEST_DATABASE_URL` is set;
 they overwrite that database.
@@ -168,37 +192,6 @@ The rewrite targets ordinary qualified Agda names in these source trees.
 It is lexical and does not resolve aliases or parse arbitrary Agda syntax.
 Configuration checks validate module paths and dependencies. Agda checks
 the rewritten definitions during indexing.
-
-### Local indexing checkpoint (21 December 2026)
-
-The local database is `aegle_math24`. The stdlib stage finished. The last
-confirmed full-configuration run reached collection of module 130 of 397
-in agda-linear-algebra. Collection precedes translation, so this counter
-does not measure searchable declarations. Full indexing remains unverified.
-
-Agda 2.9.0 exhausted its heap on computed witnesses. The fixes through
-`agda-linear-algebra` commit `88adf82` replace expensive pattern matching
-with projections and direct eliminators in the golden integer, Smith and
-truncated series proofs. The later failure at module 91 occurred while
-checking the import-only `Everything.agda`. Both Freyd modules named in
-the terminal checked separately. The latest run skipped that aggregate
-in 0.006 s and passed both modules. Restoring Agda state per file trades
-memory for repeated dependency loading. Before changing that policy,
-compare elapsed time and peak memory on the same prefix of the same pass.
-
-To resume from this checkout, keep the generated inputs and the original
-timeout. Check the database and log first. Run the final command only if
-the previous indexer has stopped and the stored settings match.
-
-```bash
-export DATABASE_URL="postgresql:///aegle_math24?host=/var/run/postgresql"
-export AGDA_DIR="$PWD/generated/local/agda"
-export aegle_postgres_datadir="$PWD/aegle-postgres" aegle_app_datadir="$PWD/aegle-app"
-AEGLE=$(cabal list-bin exe:aegle)
-"$AEGLE" status
-tail -n 3 .aegle-log/progress.log
-"$AEGLE" index generated/local/index.yaml --definition-timeout 10 +RTS -N1 -A8m -M8g -RTS
-```
 
 ### Search from the CLI
 
