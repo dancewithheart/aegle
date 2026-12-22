@@ -121,7 +121,10 @@ It reports declaration counts by library, total exports, and available module
 fingerprints. These counts cannot establish coverage of unvisited source files.
 
 `aegle index CONFIG` resumes by default. Each completed module is stored with
-a fingerprint of its Agda interface, including transitive imports. Append new
+a fingerprint of its Agda interface, including transitive imports. A file whose
+declarations are only bare `import`s is stored empty and is not typechecked:
+typechecking it would load every imported module into the current state.
+`open import` is still typechecked, because it can re-export names. Append new
 libraries at the end of the list. Keep existing paths, order, transparency
 settings, definition timeout, Agda version and index format unchanged.
 `--resume` remains accepted. A successful pass removes obsolete modules.

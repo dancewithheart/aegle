@@ -7,7 +7,7 @@ import Aegle.Index qualified as Index
 import Aegle.Index.Dependencies
 import Control.Foldl qualified as Foldl
 import Data.IORef
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, isSuffixOf)
 import Data.Text qualified as T
 import Data.Set qualified as S
 import Agda.Interaction.Library (parseLibName)
@@ -169,6 +169,47 @@ tests = testGroup "Aegle.Index"
             assertBool "8380415 is a constant" $ "8380415" `isInfixOf` sig
             assertBool "the signature is small" $ length sig < 10_000
           sigs -> assertFailure $ "unexpected signatures: " <> show (map (take 200) sigs)
+  , testCase "import-only files are recorded without typechecking" do
+      fixture <- getDataFileName "test/fixtures/import-barrel"
+      events <- newIORef []
+      fragments <-
+        Index.index (config fixture) silentLogger (\e -> modifyIORef events (e :))
+          (Foldl.generalize Foldl.list)
+      events <- reverse <$> readIORef events
+
+      let names = map (.name.name) (allDefinitions (map DB.moduleContent fragments))
+          barrel = [f | f <- fragments, f.source.moduleName == "Barrel"]
+          skipped phase =
+            [ path
+            | e <- events
+            , e.library == "import-barrel-test"
+            , e.phase == phase
+            , Index.ModuleSkipped _ _ path _ <- [e.step]
+            ]
+      assertBool "Kept.unit should be indexed" $ "unit" `elem` names
+      case barrel of
+        [f] -> do
+          f.fingerprint @?= "format 1;agda " <> T.pack Index.agdaVersion <> ";import-only"
+          case f.content of
+            Just fragment ->
+              assertBool "Barrel has no definitions" $ null fragment.definitions
+            Nothing -> assertFailure "Barrel should be stored on the first pass"
+        fs -> assertFailure $ "expected one Barrel fragment, got " <> show (length fs)
+      for_ [Index.Collect, Index.Translate] \phase ->
+        case skipped phase of
+          [path] -> assertBool path ("src/Barrel.agda" `isSuffixOf` path)
+          paths -> assertFailure $ "expected Barrel to be skipped, got " <> show paths
+  , testCase "open import is still typechecked" do
+      fixture <- getDataFileName "test/fixtures/open-import"
+      result <-
+        try @Index.IndexFailure $
+          Index.index (config fixture) silentLogger Index.silentReporter (Foldl.generalize Foldl.length)
+      case result of
+        Left failure ->
+          assertBool "the missing module should be reported" $
+            "Missing.NotThere" `isInfixOf` T.unpack failure.cause
+              || "OpenMissing.agda" `isInfixOf` failure.source
+        Right n -> assertFailure $ "indexing succeeded with " <> show n <> " fragments"
   ]
   where
     config fixture = Index.Config [Index.LibraryConfig Index.None fixture] Nothing mempty

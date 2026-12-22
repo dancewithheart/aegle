@@ -33,6 +33,7 @@ import Agda.Interaction.Imports
 import Agda.Interaction.Library
 import Agda.Interaction.Options
 import Agda.Syntax.Common.Pretty (prettyShow)
+import Agda.Syntax.Concrete qualified as C
 import Agda.TypeChecking.Pretty
 import Agda.Utils.FileName
 import Agda.Utils.IO.Directory
@@ -46,6 +47,7 @@ import Data.Text qualified as T
 import Prettyprinter qualified as P
 import Prettyprinter.Render.Terminal qualified as P
 import System.Directory
+import System.Mem (performMajorGC)
 import GHC.Clock (getMonotonicTime)
 import System.FilePath ((</>))
 import System.FilePath.Find qualified as Find
@@ -154,7 +156,9 @@ loadPrimLibConfig = do
 -- FIXME: false assumption: module name uniquely determins library name
 collectModuleOrigins :: Foldl.FoldM TCM Source [(ModuleName, LibName)]
 collectModuleOrigins = flip foldMapM pure \src ->
-  withModuleInfo src \modInfo -> do
+  if importOnly src
+    then pure mempty
+    else withModuleInfo src \modInfo -> do
     -- cubical is not yet supported
     ifJustM (useTC (stPragmaOptions . lensOptCubical)) (\_ -> pure mempty) do
       let modName = modInfo.miInterface.iModuleName
@@ -185,7 +189,9 @@ decideAllTransparency ::
   OpaqueDefNames ->
   Source ->
   TCM (S.Set QName, S.Set QName)
-decideAllTransparency logger opaques src = withModuleInfo src \modInfo -> do
+decideAllTransparency logger opaques src
+  | importOnly src = pure mempty
+  | otherwise = withModuleInfo src \modInfo -> do
   -- cubical is not yet supported
   ifJustM (useTC (stPragmaOptions . lensOptCubical)) (\_ -> pure mempty) do
     -- TODO: share pubNames with decideNameOriginFold?
@@ -239,7 +245,9 @@ translate ::
   T.Text ->
   Source ->
   TCM TS.ModuleFragment
-translate config indexed library src = withModuleInfo src \modInfo -> runTransl config do
+translate config indexed library src
+  | importOnly src = pure (importOnlyFragment library src indexed)
+  | otherwise = withModuleInfo src \modInfo -> runTransl config do
   let iface = modInfo.miInterface
       fingerprint = moduleFingerprint iface
       source =
@@ -256,6 +264,48 @@ translate config indexed library src = withModuleInfo src \modInfo -> runTransl 
 -- change the database content produced for an unchanged module.
 indexFormatVersion :: Int
 indexFormatVersion = 1
+
+-- | A file of bare @import@s has no definitions and no interface. Recording it
+-- keeps the module in the index. A later definition changes this fingerprint.
+importOnlyFragment :: T.Text -> Source -> M.Map TS.SourceModule T.Text -> TS.ModuleFragment
+importOnlyFragment library src indexed =
+  TS.ModuleFragment
+    { source,
+      fingerprint,
+      content =
+        if M.lookup source indexed == Just fingerprint
+          then Nothing
+          else Just mempty
+    }
+  where
+    source =
+      TS.SourceModule
+        (Core.LibName library)
+        (translateTopLevelModuleName src.srcModuleName)
+    fingerprint = importOnlyFingerprint
+
+importOnlyFingerprint :: T.Text
+importOnlyFingerprint =
+  T.intercalate
+    ";"
+    [ "format " <> T.pack (show indexFormatVersion),
+      "agda " <> T.pack agdaVersion,
+      "import-only"
+    ]
+
+-- | True when every declaration is a bare @import@. @open import@ can
+-- re-export, so it is typechecked. The file's own @module@ wrapper is opened
+-- first; OPTIONS pragmas live in 'C.modPragmas' and do not count.
+importOnly :: Source -> Bool
+importOnly src = case body of
+  [] -> False
+  ds -> all bareImport ds
+  where
+    body = case C.modDecls src.srcModule of
+      [C.Module _ _ _ _ ds] -> ds
+      ds -> ds
+    bareImport (C.Import C.DontOpen _ _ _ _) = True
+    bareImport _ = False
 
 -- | Agda's full interface hash covers the module source and, transitively,
 -- the hashes of all imported modules.
@@ -293,6 +343,10 @@ foldLibrarySources reporter phase libPath mkFold = withCurrentDirectory libPath 
         report = liftIO . reporter . Event library phase
     checkAndSetOptionsFromPragma libOpts
     importPrimitiveModules
+    -- One import closure is already about 3.5 GiB. Restoring this state and
+    -- collecting before every file keeps the next load from allocating a
+    -- second copy under @-M8g@.
+    baseline <- getTC
 
     files <-
       liftIO $ sort . map Find.infoPath <$> do
@@ -300,13 +354,21 @@ foldLibrarySources reporter phase libPath mkFold = withCurrentDirectory libPath 
 
     let total = length files
         reportModule :: (Int, FilePath) -> (Source -> TCM a) -> TCM a
-        reportModule (i, file) act = withModuleContext library phase (libPath </> file) do
-          report $ ModuleStarted i total file
-          start <- liftIO getMonotonicTime
-          result <- act =<< parseFile file
-          end <- liftIO getMonotonicTime
-          report $ ModuleFinished i total file (end - start)
-          pure result
+        reportModule (i, file) act = do
+          putTC baseline
+          liftIO performMajorGC
+          withModuleContext library phase (libPath </> file) do
+            report $ ModuleStarted i total file
+            start <- liftIO getMonotonicTime
+            src <- parseFile file
+            result <- act src
+            end <- liftIO getMonotonicTime
+            let elapsed = end - start
+            report $
+              if importOnly src
+                then ModuleSkipped i total file elapsed
+                else ModuleFinished i total file elapsed
+            pure result
     start <- liftIO getMonotonicTime
     report $ LibraryStarted total
     result <- case mkFold library of

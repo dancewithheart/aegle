@@ -36,6 +36,9 @@ data Step
     ModuleStarted Int Int FilePath
   | -- | 1-based position, number of source files, source file, seconds.
     ModuleFinished Int Int FilePath Double
+  | -- | The file contains only bare @import@ declarations. It is recorded empty
+    -- and is not typechecked. @open import@ is not skipped.
+    ModuleSkipped Int Int FilePath Double
   | -- | Qualified name, seconds. Emitted in the 'Translate' phase only.
     DefinitionTranslated T.Text Double
   | -- | The translation exceeded the time limit; it is retried with all
@@ -64,6 +67,7 @@ renderEvent Event {..} =
     LibraryStarted n -> ["start", count n "files"]
     ModuleStarted i n path -> ["start", position i n, T.pack path]
     ModuleFinished i n path secs -> ["done", position i n, T.pack path, seconds secs]
+    ModuleSkipped i n path secs -> ["import-only", position i n, T.pack path, seconds secs]
     DefinitionTranslated name secs -> ["definition", name, seconds secs]
     DefinitionTimedOut name -> ["timeout", name, "(retrying with all definitions opaque)"]
     DefinitionSkipped name -> ["skipped", name, "(opaque translation also timed out)"]

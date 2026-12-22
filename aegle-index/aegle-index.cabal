@@ -1,6 +1,6 @@
 cabal-version: 2.2
 
--- This file has been generated from package.yaml by hpack version 0.38.1.
+-- This file has been generated from package.yaml by hpack version 0.39.6.
 --
 -- see: https://github.com/sol/hpack
 
@@ -22,17 +22,22 @@ data-files:
     test/fixtures/duplicate-a/duplicate-a.agda-lib
     test/fixtures/duplicate-b/duplicate-b.agda-lib
     test/fixtures/expensive/expensive.agda-lib
+    test/fixtures/import-barrel/import-barrel.agda-lib
     test/fixtures/literals/literals.agda-lib
     test/fixtures/nonterminating/nonterminating.agda-lib
+    test/fixtures/open-import/open-import.agda-lib
     test/fixtures/reexports/reexports.agda-lib
     test/fixtures/dependency-base/src/Base.agda
     test/fixtures/dependency-user/src/User.agda
     test/fixtures/duplicate-a/src/Shared.agda
     test/fixtures/duplicate-b/src/Shared.agda
     test/fixtures/expensive/src/Expensive.agda
+    test/fixtures/import-barrel/src/Barrel.agda
+    test/fixtures/import-barrel/src/Kept.agda
     test/fixtures/literals/src/Literals.agda
     test/fixtures/nonterminating/src/Checked.agda
     test/fixtures/nonterminating/src/Unchecked.agda
+    test/fixtures/open-import/src/OpenMissing.agda
     test/fixtures/reexports/src/Reexports.agda
 
 source-repository head
