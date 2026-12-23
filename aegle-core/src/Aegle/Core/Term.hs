@@ -2,6 +2,7 @@ module Aegle.Core.Term
   ( Term (..),
     Type,
     freeVars,
+    constants,
     weakenBy,
     TeleView (..),
     teleView,
@@ -44,6 +45,22 @@ data Term
 type Type = Term
 
 --------------------------------------------------------------------------------
+
+-- | The constants that a term mentions.
+constants :: Term -> S.Set QName
+constants = go S.empty
+  where
+    go !found = \case
+      Var {} -> found
+      Opaque x -> S.insert x found
+      U -> found
+      Pi _ a b -> go (go found a) b
+      Lam _ t -> go found t
+      App t u -> go (go found t) u
+      Sigma _ a b -> go (go found a) b
+      Pair t u -> go (go found t) u
+      Proj1 t -> go found t
+      Proj2 t -> go found t
 
 freeVars :: Term -> S.Set Index
 freeVars = \case

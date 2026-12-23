@@ -123,6 +123,16 @@ resumeTests url =
       assertBool "the collected module was loaded again" $ takeFileName first `elem` cached events
       resumed <- snapshot url
       resumed @?= clean
+  , testCase "uses follows statements, including a named definition" $ withFixtures \dir -> do
+      _ <- runIndex url Fresh [resume dir, alias dir]
+      let users name limit = withConnection url \conn ->
+            map (\q -> T.replace "\"" "" (T.pack (show q.moduleName <> "." <> show q.name))) <$> statementUsers conn [name] Nothing limit
+      found <- users "Base.Unit" 10
+      sort found @?= (["Base.Unit.unit", "Dependent.const"] :: [T.Text])
+      first <- users "Base.Unit" 1
+      length first @?= 1
+      named <- users "Alias.Types.Endo" 10
+      named @?= ["Alias.idEndo"]
   , testCase "a run without changes loads no module" $ withFixtures \dir -> do
       let libs = [resume dir]
       _ <- runIndex url Fresh libs

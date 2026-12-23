@@ -25,6 +25,8 @@ data Command
   | Status Hasql.Connection.Setting.Setting
   | Search Search.Command
   | Lookup Search.Lookup
+  | Deps Search.Lookup
+  | Uses Search.Lookup
   | Interactive Interactive.Command
   | Serve Serve.Command
   | Export Export.Command
@@ -38,6 +40,8 @@ instance HasParser Command where
         command "status" "Inspect index coverage without migrating or indexing" (Status <$> connectionSetting),
         search,
         lookupCommand,
+        command "deps" "List the constants that the statement of a declaration mentions" (Deps <$> nameQuery),
+        command "uses" "List the declarations whose statement mentions a constant" (Uses <$> nameQuery),
         interactive,
         serve,
         export
@@ -79,11 +83,13 @@ instance HasParser Command where
         output <- outputSettings
         pure $ Search Search.Command {..}
 
-      lookupCommand = command "lookup" "Look up a qualified Agda declaration or re-export" do
+      lookupCommand = command "lookup" "Look up a qualified Agda declaration or re-export" (Lookup <$> nameQuery)
+
+      nameQuery = do
         connSetting <- connectionSetting
         qualifiedName <- argSetting "MODULE.NAME" "Exact qualified name" str
         output <- outputSettings
-        pure $ Lookup Search.Lookup {..}
+        pure Search.Lookup {..}
 
       outputSettings = do
         json <- longSwitchSetting "json" "Print compact JSON (default limit 10)"
@@ -151,6 +157,8 @@ main = do
     Status conn -> Index.status conn
     Search cmd -> Search.search cmd
     Lookup cmd -> Search.lookupDeclaration cmd
+    Deps cmd -> Search.dependencies cmd
+    Uses cmd -> Search.uses cmd
     Interactive cmd -> Interactive.interactive cmd
     Serve cmd -> Serve.serve cmd
     Export cmd -> Export.export cmd

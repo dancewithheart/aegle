@@ -2,6 +2,8 @@ module Aegle.Cli.Search
   ( Aegle.Cli.Search.search,
     searchWith,
     lookupDeclaration,
+    dependencies,
+    uses,
     compactResults,
     Output (..),
     Lookup (..),
@@ -11,13 +13,14 @@ where
 
 import Aegle.Core.Isomorphism
 import Aegle.Core.Name
-import Aegle.Core.Term (Unqualified (..))
+import Aegle.Core.Term (Unqualified (..), constants)
 import Aegle.Database.Backend
 import Aegle.Database.Backend.PostgreSQL
 import Aegle.Prelude hiding ((.=))
 import Data.Aeson ((.=))
 import Data.Aeson qualified as JSON
 import Data.ByteString.Lazy.Char8 qualified as BL
+import Data.Set qualified as S
 import Aegle.Search as Search
 import Aegle.Search.Term
 import Control.Exception
@@ -78,9 +81,6 @@ itemJSON (LibraryItem {..}, others) =
       "position" .= position
     ]
       <> ["copies" .= map nameJSON others | not (null others)]
-  where
-    nameJSON name =
-      JSON.object ["library" .= (coerce name.libName :: T.Text), "name" .= qualified name]
 
 compactResults :: Int -> [LibraryItem] -> BL.ByteString
 compactResults n rows = encodeResults n [(row, []) | row <- rows]
@@ -105,6 +105,51 @@ lookupDeclaration Lookup {..} = do
         pretty (qualified canonicalName) <+> colon <+> pretty (Unqualified originalSignature)
           <> line <> indent 2 (pretty canonicalName.libName <+> pretty moduleName <> "#" <> pretty position) <> line
     unless (null rest) $ hPutStrLn stderr "More matches available"
+
+nameJSON :: QName -> JSON.Value
+nameJSON name =
+  JSON.object ["library" .= (coerce name.libName :: T.Text), "name" .= qualified name]
+
+-- | The constants that the statement of a declaration mentions. Proofs are not
+-- indexed, so these are not the dependencies of the proof.
+dependencies :: Lookup -> IO ()
+dependencies Lookup {..} = do
+  n <- displayLimit output
+  rows <- withConnect connSetting $ \conn -> lookupItems conn qualifiedName output.library (n + 1)
+  let (items, rest) = splitAt n rows
+      mentioned item = S.toList (constants item.originalSignature)
+  if output.json
+    then
+      BL.putStrLn . JSON.encode $
+        JSON.object
+          [ "results"
+              .= [ JSON.object
+                     [ "library" .= (coerce item.canonicalName.libName :: T.Text),
+                       "name" .= qualified item.canonicalName,
+                       "dependencies" .= map nameJSON (mentioned item)
+                     ]
+                 | item <- items
+                 ],
+            "truncated" .= not (null rest)
+          ]
+    else do
+      when (null items) $ hPutStrLn stderr "No matching declaration"
+      for_ items \item -> do
+        putStrLn (T.unpack (qualified item.canonicalName))
+        for_ (mentioned item) \x -> putStrLn (T.unpack ("  " <> qualified x <> "  [" <> coerce x.libName <> "]"))
+
+-- | The declarations whose statement mentions a constant.
+uses :: Lookup -> IO ()
+uses Lookup {..} = do
+  n <- displayLimit output
+  rows <- withConnect connSetting $ \conn -> statementUsers conn [qualifiedName] output.library (min n (maxBound - 1) + 1)
+  let (users, rest) = splitAt n rows
+  if output.json
+    then BL.putStrLn . JSON.encode $ JSON.object ["results" .= map nameJSON users, "truncated" .= not (null rest)]
+    else do
+      when (null users) $ hPutStrLn stderr "No indexed declaration has this name, or no statement mentions it"
+      for_ users \x -> putStrLn (T.unpack (qualified x <> "  [" <> coerce x.libName <> "]"))
+      unless (null rest) $ hPutStrLn stderr "More matches available"
 
 search :: Command -> IO ()
 search Command {..} = do

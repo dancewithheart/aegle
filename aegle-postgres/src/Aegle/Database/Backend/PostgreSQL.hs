@@ -21,6 +21,7 @@ module Aegle.Database.Backend.PostgreSQL
     ExportedItem (..),
     exportItems,
     lookupItems,
+    statementUsers,
   )
 where
 
@@ -36,6 +37,7 @@ import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as M
 import Data.Set qualified as S
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as T
 import Data.Vector qualified as V
 import Flat
 import Hasql.Connection
@@ -922,6 +924,62 @@ lookupItems conn name library limit =
       <> foldMap (\lib -> " AND split_part(i.canonical_name, ';', 1) = " <> Snippet.param lib) library
       <> " ORDER BY i.canonical_name, i.module_name, i.position, i.id LIMIT "
       <> Snippet.param (fromIntegral limit :: Int64)
+
+-- | The declarations whose statement mentions one of the given constants,
+-- written @Module.name@, in insertion order. The database first discards the
+-- statements that do not contain the bytes of the name; the others are decoded
+-- in batches and checked. At most @limit@ are returned.
+statementUsers :: Connection -> [T.Text] -> Maybe T.Text -> Int -> IO [QName]
+statementUsers conn names library limit = do
+  targets <- resolve
+  if S.null targets then pure [] else go targets 0 0 []
+  where
+    -- A name may be a re-export or a module copy. Statements mention the
+    -- definition it stands for.
+    resolve = orThrow $ flip run conn $ statement () $ dynamicallyParameterized resolveSql decodeTargets False
+    resolveSql =
+      "SELECT DISTINCT coalesce(i.copy_of, i.canonical_name) FROM library_items i"
+        <> " WHERE split_part(i.canonical_name, ';', 2) = ANY ("
+        <> Snippet.param names
+        <> ") OR i.canonical_name IN (SELECT canonical_name FROM exports WHERE export_as_qual_ = ANY ("
+        <> Snippet.param names
+        <> "))"
+    decodeTargets = S.fromList . fmap qualified <$> Decoders.rowList (Decoders.column nonNullQNameDec)
+    qualified (QName _ m x) = (m, x)
+
+    go targets lastId found results
+      | found >= limit = pure $ take limit $ concat $ reverse results
+      | otherwise = do
+          rows <- batch targets lastId
+          case rows of
+            [] -> pure $ concat $ reverse results
+            _ -> do
+              let users =
+                    [ user
+                    | (_, user, signature) <- rows,
+                      any ((`S.member` targets) . qualified) (constants signature)
+                    ]
+              go targets (foldl' (\newest (i, _, _) -> max newest i) lastId rows) (found + length users) (users : results)
+
+    batch :: S.Set (ModuleName, Name) -> Int64 -> IO [(Int64, QName, Term)]
+    batch targets lastId = orThrow $ flip run conn $ statement () $ dynamicallyParameterized (batchSql targets lastId) decodeBatch False
+    batchSql targets lastId =
+      "SELECT i.id::int8, i.canonical_name, i.original_signature FROM library_items i WHERE i.id > "
+        <> Snippet.param lastId
+        <> foldMap (\lib -> " AND split_part(i.canonical_name, ';', 1) = " <> Snippet.param lib) library
+        <> foldMap (\ts -> " AND " <> parS (orS (mayMention <$> ts))) (NE.nonEmpty (S.toList targets))
+        <> " ORDER BY i.id LIMIT 100"
+    -- @flat@ stores a text as aligned UTF-8 in chunks of at most 255 bytes.
+    mayMention (m, x) = andS (contains (coerce m) NE.:| [contains (coerce x)])
+    contains :: T.Text -> Snippet.Snippet
+    contains text =
+      "position(" <> Snippet.param (BS.take 255 (T.encodeUtf8 text)) <> " IN i.original_signature) > 0"
+    decodeBatch =
+      Decoders.rowList do
+        (,,)
+          <$> Decoders.column (Decoders.nonNullable Decoders.int8)
+          <*> Decoders.column nonNullQNameDec
+          <*> Decoders.column nonNullTermDec
 
 parS :: Snippet.Snippet -> Snippet.Snippet
 parS s = "(" <> s <> ")"

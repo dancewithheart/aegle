@@ -241,6 +241,16 @@ canonical name and can read completed modules during indexing. Both commands
 accept `--library` for the defining library and `--limit` for the number of
 results. Type search applies these options after matching.
 
+```sh
+aegle deps Arithmetic.SmithValuation.abs-det --json
+aegle uses Arithmetic.SmithDeterminant.diag --library agda-tensor-geometry
+```
+
+`deps` lists the constants that the statement of a declaration mentions. `uses`
+lists the declarations whose statement mentions a constant; for a re-export or a
+recorded module copy it searches for the original definition. Proofs are not
+indexed, so neither command reports the dependencies of a proof.
+
 A module application such as `module N = M A` copies the definitions of `M`.
 Type search shows the copies of one definition that have the same type as one
 result and lists the other names under `copies`. Copies at different types stay
