@@ -320,12 +320,13 @@ pOperators level = (pPrefix <|> pApplication) >>= continue
       pure $ apply (PConst c) args
 
 -- | The remaining holes and name parts of an operator. A last hole takes an
--- expression of the given level; the inner holes take any expression.
+-- expression of the given level. The inner holes take any expression without a
+-- bare arrow, as in Agda: @p ∣ m → p ∣ n@ contains no absolute value.
 pRest :: Int -> [Piece] -> Parser [Pattern]
 pRest level = \case
   [] -> pure []
   [Hole] -> pure <$> (pLambda `orElse` pOperators level)
-  Hole : rest -> (:) <$> pType <*> pRest level rest
+  Hole : rest -> (:) <$> pOperators (-10) <*> pRest level rest
   Part p : rest -> symbol p *> pRest level rest
 
 peekPart :: Parser ([T.Text], T.Text)
@@ -341,13 +342,25 @@ operatorsAt part select = do
 pApplication :: Parser Pattern
 pApplication = do
   f <- pAtom
-  args <- many' pAtom
+  args <- pArguments
   final <- optional' pLambda
   pure $ case (f, args) of
     (PSet, _) -> PSet
     _ -> apply f (args <> maybeToList final)
   where
     optional' p = (Just <$> p) <|> pure Nothing
+    -- A word such as @∣@ may continue an infix operator or open an argument.
+    -- Prefer the operator: @p ∣ m ⊎ p ∣ n@ is a sum of divisibilities. The
+    -- argument in @f ∣ x ∣ ≡ y@ is found by backtracking.
+    pArguments = do
+      infixNext <- (True <$ pInfixPart) `orElse` pure False
+      let more = (:) <$> pAtom <*> pArguments
+      if infixNext then pure [] <|> more else more <|> pure []
+    pInfixPart = do
+      (_, part) <- peekPart
+      operatorsAt part \case
+        Hole : Part p : rest | p == part -> Just rest
+        _ -> Nothing
 
 pLambda :: Parser Pattern
 pLambda = do

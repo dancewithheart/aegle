@@ -20,6 +20,13 @@ patternTests =
       readAs "x + y + z ≡ y" @?= Right "((x + y) + z) ≡ y"
       readAs "∀ {x y} → x ≤ y → y ≤ x" @?= Right "(x : _) → (y : _) → x ≤ y → y ≤ x"
       readAs "⊢ ∣ x ∣ + ∣ y ∣ ≤ z" @?= Right "⊢ ((∣ x ∣) + (∣ y ∣)) ≤ z"
+  , testCase "a bar is divisibility where that is possible" $ do
+      readAs "x ∣ y * z → x ∣ y" @?= Right "x ∣ (y * z) → x ∣ y"
+      readAs "x ∣ y ⊎ x ∣ z" @?= Right "(x ∣ y) ⊎ (x ∣ z)"
+      readAs "x ∣ y → x ∣ z → x ∣ y + z" @?= Right "x ∣ y → x ∣ z → x ∣ (y + z)"
+      readAs "suc ∣ x ∣ ≡ y" @?= Right "(suc (∣ x ∣)) ≡ y"
+      readAs "x ∣ ∣ y ∣" @?= Right "x ∣ (∣ y ∣)"
+      readAs "⊢ ∣ x * y ∣ ≡ ∣ x ∣ * ∣ y ∣" @?= Right "⊢ (∣ (x * y) ∣) ≡ ((∣ x ∣) * (∣ y ∣))"
   , testCase "a constructor called + does not hide addition" $
       readAs "suc x + y" @?= Right "(suc x) + y"
   , testCase "commas and names before a colon restrict the search" $
@@ -91,7 +98,7 @@ patternTests =
     matches query statement = assertBool (T.unpack query) (isJust (rank query statement))
     misses query statement = assertBool (T.unpack query) (isNothing (rank query statement))
 
-    constants' = ["_≡_", "_≤_", "_<_", "_≱_", "_+_", "_*_", "_∣_", "∣_∣", "¬_", "⊥", "+", "suc", "zero", "map", "Commutative"] :: [T.Text]
+    constants' = ["_≡_", "_≤_", "_<_", "_≱_", "_+_", "_*_", "_∣_", "∣_∣", "_⊎_", "¬_", "⊥", "+", "suc", "zero", "map", "Commutative"] :: [T.Text]
     names = KnownName "ℕ" "Demo" (q "Nat") : [KnownName x "Demo" (q x) | x <- constants']
     q x = QName "demo" "Demo" (Name x)
     con = Opaque . q
