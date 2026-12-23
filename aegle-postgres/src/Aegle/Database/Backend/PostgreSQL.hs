@@ -182,7 +182,12 @@ nonNullResultHeadTagEnc = Encoders.nonNullable $ encodeResultHeadTag >$< Encoder
 -- | 'Fresh' discards the database content. 'Resume' keeps every module whose
 -- indexing completed, provided the settings are unchanged. 'ResumeAccepting'
 -- also accepts the listed older forms of the settings and replaces them.
-data BuildMode = Fresh | Resume | ResumeAccepting [T.Text]
+data BuildMode
+  = Fresh
+  | -- | Resume an index built with the same settings.
+    Resume
+  | -- | Also resume an index whose stored settings have this prefix.
+    ResumeAccepting T.Text
   deriving stock (Eq, Show)
 
 -- | Resuming was requested, but the database was built with other settings
@@ -207,8 +212,8 @@ prepareBuild conn mode settings = case mode of
     Tx.sql "TRUNCATE library_items, exports, indexed_modules, module_metadata, indexed_libraries, index_run RESTART IDENTITY;"
     Tx.statement settings storeSettings
     pure mempty
-  Resume -> resumeWith []
-  ResumeAccepting previous -> resumeWith previous
+  Resume -> resumeWith (const False)
+  ResumeAccepting prefix -> resumeWith (prefix `T.isPrefixOf`)
   where
     -- A legacy index has no module fingerprints. Never certify its rows
     -- from the current source tree or delete them during final cleanup.
@@ -217,7 +222,7 @@ prepareBuild conn mode settings = case mode of
         Tx.sql "LOCK TABLE index_settings IN EXCLUSIVE MODE"
         stored <- Tx.statement () loadSettings
         compatible <- case stored of
-          Just old -> pure (old == settings || old `elem` previous)
+          Just old -> pure (old == settings || previous old)
           Nothing -> Tx.statement () emptyIndex
         if compatible
           then do

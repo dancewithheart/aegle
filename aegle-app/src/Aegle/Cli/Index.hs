@@ -107,8 +107,8 @@ indexInto ::
 indexInto conn fresh config logger reporter builder = do
   checked <- Index.validate config logger
   migrate conn
-  let mode = if fresh then Fresh else ResumeAccepting (legacySettings config)
-  indexed <- prepareBuild conn mode (indexSettings config)
+  let mode = if fresh then Fresh else ResumeAccepting legacySettings
+  indexed <- prepareBuild conn mode indexSettings
   beginRun conn (Index.checkedLibraries checked)
   Index.runChecked checked (newStore conn) indexed reporter builder
 
@@ -120,20 +120,16 @@ newStore conn =
       libraryFinished = finishLibrary conn
     }
 
--- | Settings that affect every module. Module fingerprints capture the
--- effects of the library configuration.
-indexSettings :: Index.Config -> T.Text
-indexSettings config =
-  T.pack $ show (Index.indexFormatVersion, Index.agdaVersion, config.definitionTimeout)
+-- | Settings that affect every module. The Agda version and the library
+-- configuration are part of module fingerprints, so a change to them only
+-- translates the affected modules again. A changed timeout applies to the
+-- modules translated afterwards.
+indexSettings :: T.Text
+indexSettings = "format " <> T.pack (show Index.indexFormatVersion)
 
--- | The settings that earlier versions stored for this configuration or a
--- prefix of its library list. A change of format, Agda version or timeout
--- matches none of them.
-legacySettings :: Index.Config -> [T.Text]
-legacySettings config =
-  [ T.pack $ show (Index.indexFormatVersion, Index.agdaVersion, config {Index.libraryConfigs = libs, Index.indexedModules = mempty})
-  | libs <- inits config.libraryConfigs
-  ]
+-- | Earlier versions stored a tuple that started with the format version.
+legacySettings :: T.Text
+legacySettings = "(" <> T.pack (show Index.indexFormatVersion) <> ","
 
 -- | Write every event to @progress.log@, prefixed with the elapsed time, and
 -- library boundaries to stderr. Definition timings go to @definitions.log@

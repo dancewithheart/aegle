@@ -58,28 +58,16 @@ outputTests =
 
 settingsTests :: [TestTree]
 settingsTests =
-  [ testCase "settings do not depend on the library list" $ do
-      indexSettings (config [std]) @?= indexSettings (config [local, std])
-      indexSettings (config [std]) @?= indexSettings (config [])
-      assertBool "a changed timeout needs a new index" $
-        indexSettings (config [std]) /= indexSettings timed
-  , testCase "legacy settings of the configuration and its prefixes are accepted" $
-      assertBool "prefix missing" (old `elem` legacySettings extended)
-  , testCase "legacy settings of another configuration are refused" $
-      for_ [timed,
-            config [Index.LibraryConfig Index.None "stdlib", local],
-            config [local, std], config [local], config []] $ \new ->
-        assertBool (show new) (old `notElem` legacySettings new)
+  [ testCase "settings of earlier versions are recognised" $
+      for_ [legacy (config [std]), legacy timed, "(1,\"2.9.0\",Just 10.0)"] $ \old ->
+        assertBool (T.unpack old) (legacySettings `T.isPrefixOf` old)
   ]
   where
     std = Index.LibraryConfig (Index.AllExcept mempty) "stdlib"
-    local = Index.LibraryConfig Index.None "local"
     config libs = Index.Config libs Nothing mempty
-    extended = config [std, local]
-    timed = extended {Index.definitionTimeout = Just 1}
-    old = legacy (config [std])
+    timed = (config [std]) {Index.definitionTimeout = Just 1}
 
--- | The settings string of earlier versions.
+-- | A settings string of an earlier version.
 legacy :: Index.Config -> T.Text
 legacy config = T.pack $ show (Index.indexFormatVersion, Index.agdaVersion, config)
 
@@ -196,13 +184,13 @@ resumeTests url =
       withConnection url \conn -> do
         setSettings conn (legacy config)
         refused <- try @SettingsChanged $
-          prepareBuild conn (ResumeAccepting []) (indexSettings config)
+          prepareBuild conn (ResumeAccepting "(2,") indexSettings
         assertBool "unknown settings must be refused" (isLeft refused)
       (_, events) <- runIndex url Resume libs
       finished events @?= []
       after <- snapshot url
       after @?= before
-      withConnection url \conn -> void $ prepareBuild conn Resume (indexSettings config)
+      withConnection url \conn -> void $ prepareBuild conn Resume indexSettings
   , testCase "resuming with other settings is refused" $ withConnection url \conn -> do
       migrate conn
       _ <- prepareBuild conn Fresh "settings 1"
