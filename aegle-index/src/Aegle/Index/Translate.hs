@@ -7,6 +7,7 @@ module Aegle.Index.Translate
     withAllDefsOpaque,
     isTransparentDef,
     reduceTransparentDef,
+    memoized,
     lookupModuleOrigin,
     topLevelModuleOf,
     isErasable,
@@ -15,6 +16,8 @@ module Aegle.Index.Translate
 where
 
 import Aegle.Core.Name qualified as TS
+import Aegle.Core.Term qualified as TS (Term)
+import Data.IORef
 import Aegle.Index.Utils (aegleError)
 import Aegle.Prelude
 import Agda.Compiler.Backend hiding (Args, initEnv, topLevelModuleName)
@@ -56,8 +59,15 @@ data Env = Env
     -- | Called with the definition-level progress steps
     reportStep :: Step -> IO (),
     -- | Time limit for translating one definition, in seconds
-    definitionTimeout :: Maybe Double
+    definitionTimeout :: Maybe Double,
+    -- | Translations of the applications seen in the current definition
+    memo :: IORef Memo
   }
+
+-- | A translation depends on the term, the context it is in and the set of
+-- transparent definitions. Each extension of the context has its own
+-- checkpoint, and the table is replaced when the transparent set changes.
+type Memo = M.Map (CheckpointId, Term) TS.Term
 
 data Config = Config
   { -- | Set of transparent definitions (already resolved)
@@ -71,7 +81,8 @@ data Config = Config
   }
 
 runTransl :: Config -> Transl a -> TCM a
-runTransl Config {..} m =
+runTransl Config {..} m = do
+  memo <- liftIO $ newIORef mempty
   runReaderT m
     $ Env
       { contextSizeAfterErasure = 0,
@@ -106,7 +117,27 @@ translateDBVar ix = do
     TS.Index ix'
 
 withAllDefsOpaque :: Transl a -> Transl a
-withAllDefsOpaque = local \Env {..} -> Env {transparentDefs = mempty, ..}
+withAllDefsOpaque m = withEmptyMemo $ local (\Env {..} -> Env {transparentDefs = mempty, ..}) m
+
+withEmptyMemo :: Transl a -> Transl a
+withEmptyMemo m = do
+  memo <- liftIO $ newIORef mempty
+  local (\Env {memo = _, ..} -> Env {..}) m
+
+-- | Translate a term once in each context. Module application substitutes the
+-- module arguments into every type of the copy, so that the same large subterm
+-- occurs many times. The occurrences share one translation.
+memoized :: Term -> Transl TS.Term -> Transl TS.Term
+memoized v translate = do
+  table <- asks (.memo)
+  checkpoint <- viewTC eCurrentCheckpoint
+  let key = (checkpoint, v)
+  liftIO (M.lookup key <$> readIORef table) >>= \case
+    Just t -> pure t
+    Nothing -> do
+      t <- translate
+      liftIO $ modifyIORef' table (M.insert key t)
+      pure t
 
 isTransparentDef :: QName -> Transl Bool
 isTransparentDef x = asks \env -> x `S.member` env.transparentDefs
@@ -157,7 +188,7 @@ definitionStep qname m = do
         Just secs -> mapReaderT (timeoutTCM (round (secs * 1e6))) (run act)
   start <- liftIO getMonotonicTime
   result <-
-    limited m >>= \case
+    limited (withEmptyMemo m) >>= \case
       Just result -> pure result
       Nothing -> do
         liftIO $ reportStep $ DefinitionTimedOut name

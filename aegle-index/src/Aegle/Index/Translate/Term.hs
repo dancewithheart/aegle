@@ -41,7 +41,12 @@ translateType ty = translateTerm (Agda.sort $ getSort ty) ty.unEl
 
 -- | Translate a @Term@ of a given @Type@. Reduce transparent definitions.
 translateTerm :: Type -> Term -> Transl TS.Term
-translateTerm ty v = do
+translateTerm ty = \case
+  v@(Def _ (_ : _)) -> memoized v $ translateNode ty v
+  v -> translateNode ty v
+
+translateNode :: Type -> Term -> Transl TS.Term
+translateNode ty v = do
   v <- reduceTransparentDef =<< instantiate v
 
   let bad s t =

@@ -2,6 +2,7 @@ module Main (main) where
 
 import Aegle.Prelude
 import Aegle.Core.Name qualified as TS
+import Aegle.Core.Term qualified as Core
 import Aegle.Database.Backend qualified as DB
 import Aegle.Index qualified as Index
 import Aegle.Index.Dependencies
@@ -329,6 +330,41 @@ tests = testGroup "Aegle.Index"
       (problems, loaded) <- index True
       problems @?= []
       loaded @?= full
+  , testCase "a shared translation is not reused in another context" do
+      dir <- (</> "aegle-index-test-shared") <$> getTemporaryDirectory
+      removePathForcibly dir
+      createDirectoryIfMissing True (dir </> "shared" </> "src")
+      writeFile (dir </> "shared" </> "shared.agda-lib") "name: shared\ninclude: src\n"
+      -- Both arguments of G contain the same Agda term, F applied to the
+      -- variable with index 1. The Level binder is erased, so the two
+      -- occurrences translate to different indices.
+      writeFile (dir </> "shared" </> "src" </> "Shared.agda") $
+        unlines
+          [ "module Shared where",
+            "open import Agda.Primitive",
+            "postulate",
+            "  F : Set → Set → Set",
+            "  G : Set → Set₁ → Set",
+            "  K : Set → Level → Set",
+            "  J : Set → Set → Set",
+            "  h : (X : Set) → G ((l : Level) → K (F X X) l) ((Y : Set) → J (F X X) Y)"
+          ]
+      checked <-
+        Index.validate
+          (Index.Config [Index.LibraryConfig Index.None (dir </> "shared")] Nothing Nothing False mempty)
+          silentLogger
+      fragments <- Index.runChecked checked Index.noStore mempty (\_ -> pure ()) (Foldl.generalize Foldl.list)
+      let global = Core.Opaque . TS.QName "shared" "Shared"
+          apply f n = Core.App (Core.App (global f) (Core.Var n)) (Core.Var n)
+      [ show d.signature
+        | d <- concatMap (foldMap (.definitions) . (.content)) fragments,
+          d.name.name == "h"
+        ]
+        @?= [ show . Core.Pi "X" Core.U $
+                Core.App
+                  (Core.App (global "G") (Core.App (global "K") (apply "F" 0)))
+                  (Core.Pi "Y" Core.U (Core.App (Core.App (global "J") (apply "F" 1)) (Core.Var 0)))
+            ]
   ]
   where
     incrementally store libs = incrementally' libs store
