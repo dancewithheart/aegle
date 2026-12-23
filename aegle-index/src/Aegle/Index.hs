@@ -37,8 +37,10 @@ import Agda.Compiler.Common
 import Agda.Interaction.Imports
 import Agda.Interaction.Library
 import Agda.Interaction.Options
+import Agda.Interaction.Response (Response_boot (..))
 import Agda.Syntax.Common.Pretty (prettyShow)
 import Agda.Syntax.Concrete qualified as C
+import Agda.Utils.DocTree (treeToTextNoAnn)
 import Agda.Utils.FileName
 import Agda.Utils.Hash (Hash, combineHashes, hashText, hashTextFile)
 import Agda.Utils.Impossible (__IMPOSSIBLE__)
@@ -75,6 +77,9 @@ data Config = Config
     -- modules it imports from the configuration are loaded before it and do
     -- not count.
     moduleTimeout :: Maybe Double,
+    -- | Load up-to-date interfaces only and never type-check, except the
+    -- builtins.
+    interfaceOnly :: Bool,
     -- | Modules already indexed, with their fingerprints. They are not
     -- translated again if their fingerprint is unchanged.
     indexedModules :: M.Map TS.SourceModule T.Text
@@ -111,6 +116,7 @@ data Checked = Checked
     reusable :: Bool,
     definitionTimeout :: Maybe Double,
     moduleTimeout :: Maybe Double,
+    interfaceOnly :: Bool,
     logger :: Logger
   }
 
@@ -165,6 +171,7 @@ validate config logger = do
         reusable = null mismatches,
         definitionTimeout = config.definitionTimeout,
         moduleTimeout = config.moduleTimeout,
+        interfaceOnly = config.interfaceOnly,
         logger
       }
 
@@ -405,7 +412,7 @@ importOrder run lib = do
   parsed <-
     if null unknown
       then pure mempty
-      else inLibrary run.agda lib do
+      else inLibrary run lib do
         fmap M.fromList $ for unknown \m ->
           -- a file that does not parse fails when it is collected
           (m.moduleName,) <$> (importedModules <$> parseFile m.file) `catchError` \_ -> pure []
@@ -427,6 +434,8 @@ guarded run phase act = go True
         Left e
           | Just (failure :: IndexFailure) <- fromException e ->
               problem Failed $ maybe "" (<> ": ") failure.definition <> T.take 2000 failure.cause
+          | Just (NeedsTypeChecking name) <- fromException e ->
+              problem NoInterface $ "no up-to-date interface for " <> name
           | Just HeapOverflow <- fromException e -> do
               resetAgdaSession run.agda
               performMajorGC
@@ -441,7 +450,7 @@ guarded run phase act = go True
 -- | Load a module, decide the transparency of its public names and save its
 -- record, together with the imports of every module loaded on the way.
 collectModule :: Run -> Library -> ModuleFile -> IO Collected
-collectModule run lib m = inLibrary run.agda lib do
+collectModule run lib m = inLibrary run lib do
   withModuleContext (libraryText lib) Collect m.file do
     src <- parseFile m.file
     (cubical, decided, imports) <-
@@ -628,7 +637,7 @@ translateLibrary run emit firstPass lib = do
                     else ModuleFinished i total m.file (end - start)
 
 translateModule :: Run -> Library -> ModuleFile -> (Step -> IO ()) -> IO TS.LibraryFragment
-translateModule run lib m reportStep = inLibrary run.agda lib do
+translateModule run lib m reportStep = inLibrary run lib do
   withModuleContext (libraryText lib) Translate m.file do
     src <- parseFile m.file
     withModuleInfo src \modInfo -> do
@@ -742,8 +751,13 @@ newAgdaSession = do
       cacheLimit = if maxHeap == 0 then limit else min limit (maxHeap `div` 4)
   pure AgdaSession {..}
 
-inLibrary :: AgdaSession -> Library -> TCM a -> IO a
-inLibrary session lib act = withCurrentDirectory lib.directory do
+inLibrary :: Run -> Library -> TCM a -> IO a
+inLibrary run lib act = withCurrentDirectory lib.directory do
+  let session = run.agda
+      -- the builtins come first and ship without interfaces
+      restricted =
+        run.checked.interfaceOnly
+          && Just lib.libName /= fmap (.libName) (listToMaybe run.checked.libraries)
   baseline <-
     readIORef session.setup >>= \case
       Just (name, baseline) | name == lib.libName -> pure baseline
@@ -765,14 +779,18 @@ inLibrary session lib act = withCurrentDirectory lib.directory do
                     M.union carried.stDecodedModules baseline.stPersistentState.stDecodedModules
                 }
           }
-  (result, after) <- runTCM initEnv start act
+  (result, after) <- runTCM initEnv start do
+    -- the callback belongs to the session, which all these states share
+    setInteractionOutput $ if restricted then forbidChecking else id
+    act
   writeIORef session.persistent . Just =<< trimCache session after.stPersistentState
   pure result
 
 setUpLibrary :: Library -> TCM ()
 setUpLibrary lib = do
   (Right (_, opts), _) <- pure $ runOptM $ parseBackendOptions [] [] defaultOptions
-  setCommandLineOptions =<< addTrustedExecutables opts
+  setInteractionOutput id
+  setCommandLineOptions =<< addTrustedExecutables opts {optTraceImports = 1}
   AgdaLibFile {_libPragmas = libOpts} <-
     libToTCM (getAgdaLibFile lib.directory) >>= \case
       [file] -> pure file
@@ -780,6 +798,19 @@ setUpLibrary lib = do
       _ -> __IMPOSSIBLE__
   checkAndSetOptionsFromPragma libOpts
   importPrimitiveModules
+
+-- | Handle Agda's messages as the terminal does, after the given filter.
+setInteractionOutput :: (InteractionOutputCallback -> InteractionOutputCallback) -> TCM ()
+setInteractionOutput wrap =
+  modifySession lensInteractionOutputCallback $ const $ wrap defaultInteractionOutputCallback
+
+-- | Abort when Agda announces that it is about to type-check a module.
+forbidChecking :: InteractionOutputCallback -> InteractionOutputCallback
+forbidChecking next response = case response of
+  Resp_RunningInfo _ message
+    | Just rest <- T.stripPrefix "Checking " (T.stripStart (treeToTextNoAnn message)) ->
+        liftIO $ throwIO $ NeedsTypeChecking $ T.takeWhile (/= ' ') rest
+  _ -> next response
 
 resetAgdaSession :: AgdaSession -> IO ()
 resetAgdaSession session = do

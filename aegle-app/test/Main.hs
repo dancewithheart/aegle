@@ -64,7 +64,7 @@ settingsTests =
   ]
   where
     std = Index.LibraryConfig (Index.AllExcept mempty) "stdlib"
-    config libs = Index.Config libs Nothing Nothing mempty
+    config libs = Index.Config libs Nothing Nothing False mempty
     timed = (config [std]) {Index.definitionTimeout = Just 1}
 
 -- | A settings string of an earlier version.
@@ -178,7 +178,7 @@ resumeTests url =
       incremental @?= full
   , testCase "legacy settings are replaced and fingerprints kept" $ withFixtures \dir -> do
       let libs = [resume dir]
-          config = Index.Config libs Nothing Nothing mempty
+          config = Index.Config libs Nothing Nothing False mempty
       _ <- runIndex url Fresh libs
       before <- snapshot url
       withConnection url \conn -> do
@@ -242,7 +242,7 @@ runIndexWith ::
   (DbBuilder IO HealthCheck -> DbBuilder IO HealthCheck) ->
   IO [SourceModule]
 runIndexWith url mode libs reporter wrap = withConnection url \conn -> do
-  let config = Index.Config libs Nothing Nothing mempty
+  let config = Index.Config libs Nothing Nothing False mempty
       skipped = Foldl.generalize $ Foldl.prefilter (isNothing . (.content)) $ Foldl.premap (.source) Foldl.list
   (_, s) <- indexInto conn (mode == Fresh) config (\_ _ -> pure ()) reporter do
     (,) <$> wrap (newDbBuilder conn) <*> skipped

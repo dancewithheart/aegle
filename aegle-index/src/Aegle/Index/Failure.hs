@@ -2,6 +2,7 @@
 module Aegle.Index.Failure
   ( IndexFailure (..),
     StoreFailure (..),
+    NeedsTypeChecking (..),
     DefinitionFailure (..),
     withDefinitionContext,
     withModuleContext,
@@ -44,6 +45,12 @@ newtype StoreFailure = StoreFailure E.SomeException
 instance Exception StoreFailure where
   displayException (StoreFailure e) = E.displayException e
 
+-- | Agda was about to type-check a module although only interfaces may be
+-- loaded.
+newtype NeedsTypeChecking = NeedsTypeChecking T.Text
+  deriving stock (Show)
+  deriving anyclass (Exception)
+
 instance Exception IndexFailure where
   displayException IndexFailure {..} =
     T.unpack . T.unlines $
@@ -68,6 +75,7 @@ withDefinitionContext name m = catchSync m \ex -> case E.fromException ex of
 withModuleContext :: T.Text -> Phase -> FilePath -> TCM a -> TCM a
 withModuleContext library phase source m = catchSync m \ex -> do
   for_ (E.fromException ex) \(failure :: StoreFailure) -> liftIO $ E.throwIO failure
+  for_ (E.fromException ex) \(failure :: NeedsTypeChecking) -> liftIO $ E.throwIO failure
   case (E.fromException ex, E.fromException ex) of
     (Just (failure :: IndexFailure), _) -> liftIO $ E.throwIO failure
     (_, Just (DefinitionFailure {..})) ->

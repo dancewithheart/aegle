@@ -46,6 +46,7 @@ data Command = Command
     heartbeat :: Double,
     definitionTimeout :: Maybe Double,
     moduleTimeout :: Maybe Double,
+    interfaceOnly :: Bool,
     fresh :: Bool,
     resume :: Bool,
     logDefinitionTimes :: Bool
@@ -66,7 +67,7 @@ index :: Command -> IO ()
 index Command {..} = do
   when (fresh && resume) $ die "--fresh and --resume are mutually exclusive"
   config <-
-    (\c -> c {Index.definitionTimeout = definitionTimeout, Index.moduleTimeout = moduleTimeout})
+    (\c -> c {Index.definitionTimeout = definitionTimeout, Index.moduleTimeout = moduleTimeout, Index.interfaceOnly = interfaceOnly})
       <$> loadConfigFile configFile
   incomplete <- newIORef (0 :: Int)
   withIndexLogger \logger -> do
@@ -219,6 +220,7 @@ loadConfigFile configFile = do
           Index.LibraryConfig {..}
   let definitionTimeout = Nothing
       moduleTimeout = Nothing
+      interfaceOnly = False
       indexedModules = mempty
   pure Index.Config {..}
 

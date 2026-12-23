@@ -95,7 +95,7 @@ tests = testGroup "Aegle.Index"
         events <- newIORef []
         fragments <-
           Index.index
-            (Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture] (Just 0.5) Nothing mempty)
+            (Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture] (Just 0.5) Nothing False mempty)
             silentLogger
             (\e -> modifyIORef events (e :))
             (Foldl.generalize (Foldl.premap DB.moduleContent Foldl.list))
@@ -143,7 +143,7 @@ tests = testGroup "Aegle.Index"
       result <-
         try @DuplicateModules $
           Index.index
-            (Index.Config [Index.LibraryConfig Index.None p | p <- [as, bs]] Nothing Nothing mempty)
+            (Index.Config [Index.LibraryConfig Index.None p | p <- [as, bs]] Nothing Nothing False mempty)
             silentLogger
             Index.silentReporter
             (Foldl.generalize Foldl.length)
@@ -156,7 +156,7 @@ tests = testGroup "Aegle.Index"
       user <- getDataFileName "test/fixtures/dependency-user"
       fragments <-
         Index.index
-          (Index.Config [Index.LibraryConfig Index.None p | p <- [base, user]] Nothing Nothing mempty)
+          (Index.Config [Index.LibraryConfig Index.None p | p <- [base, user]] Nothing Nothing False mempty)
           silentLogger
           Index.silentReporter
           (Foldl.generalize (Foldl.premap DB.moduleContent Foldl.list))
@@ -286,7 +286,7 @@ tests = testGroup "Aegle.Index"
       store <- memoryStoreWith problems
       let library = Index.LibraryConfig Index.None (dir </> "problems")
           index stored = do
-            checked <- Index.validate (Index.Config [library] Nothing (Just 5) mempty) silentLogger
+            checked <- Index.validate (Index.Config [library] Nothing (Just 5) False mempty) silentLogger
             fragments <-
               Index.runChecked checked store (fmap fst stored) (\_ -> pure ()) (Foldl.generalize Foldl.list)
             pure $ foldl' applyFragment stored fragments
@@ -303,12 +303,38 @@ tests = testGroup "Aegle.Index"
       second <- index first
       names second @?= ["Before", "Fine", "Slow", "Wrong"]
       kinds >>= (@?= [])
+  , testCase "interface-only indexing never type-checks" do
+      dir <- (</> "aegle-index-test-interfaces") <$> getTemporaryDirectory
+      removePathForcibly dir
+      createDirectoryIfMissing True (dir </> "iface" </> "src")
+      writeFile (dir </> "iface" </> "iface.agda-lib") "name: iface\ninclude: src\n"
+      writeFile (dir </> "iface" </> "src" </> "A.agda") "module A where\npostulate T : Set\n"
+      writeFile (dir </> "iface" </> "src" </> "B.agda") "module B where\nopen import A\npostulate t : T\n"
+      let index interfaceOnly = do
+            problems <- newIORef mempty
+            store <- memoryStoreWith problems
+            checked <-
+              Index.validate
+                (Index.Config [Index.LibraryConfig Index.None (dir </> "iface")] Nothing Nothing interfaceOnly mempty)
+                silentLogger
+            fragments <- Index.runChecked checked store mempty (\_ -> pure ()) (Foldl.generalize Foldl.list)
+            kinds <- map (.kind) . M.elems <$> readIORef problems
+            pure (kinds, foldl' applyFragment mempty fragments)
+
+      (missing, none) <- index True
+      missing @?= [Index.NoInterface, Index.Blocked]
+      assertBool "indexed without interfaces" $ all ((/= "iface") . (coerce :: TS.LibName -> T.Text) . (.library)) (M.keys none)
+
+      (_, full) <- index False
+      (problems, loaded) <- index True
+      problems @?= []
+      loaded @?= full
   ]
   where
     incrementally store libs = incrementally' libs store
 
-    config fixture = Index.Config [Index.LibraryConfig Index.None fixture] Nothing Nothing mempty
-    autoConfig fixture = Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture] Nothing Nothing mempty
+    config fixture = Index.Config [Index.LibraryConfig Index.None fixture] Nothing Nothing False mempty
+    autoConfig fixture = Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture] Nothing Nothing False mempty
 
     -- index the libraries on top of the modules already stored
     incrementally' ::
@@ -317,7 +343,7 @@ tests = testGroup "Aegle.Index"
       M.Map DB.SourceModule (T.Text, String) ->
       IO Result
     incrementally' libs store stored = do
-      checked <- Index.validate (Index.Config libs Nothing Nothing mempty) silentLogger
+      checked <- Index.validate (Index.Config libs Nothing Nothing False mempty) silentLogger
       events <- newIORef []
       fragments <-
         Index.runChecked

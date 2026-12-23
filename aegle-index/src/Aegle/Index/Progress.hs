@@ -42,6 +42,8 @@ data ProblemKind
     TimedOut
   | -- | An imported module could not be loaded, so this one was not tried.
     Blocked
+  | -- | Loading would have type-checked a module, which was not allowed.
+    NoInterface
   deriving stock (Eq, Ord, Show, Generic)
 
 renderKind :: ProblemKind -> T.Text
@@ -49,6 +51,7 @@ renderKind = \case
   Failed -> "failed"
   TimedOut -> "timed-out"
   Blocked -> "blocked"
+  NoInterface -> "no-interface"
 
 data Event = Event
   { library :: T.Text,
