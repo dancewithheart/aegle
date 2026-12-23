@@ -10,6 +10,8 @@ module Aegle.Database.Backend.PostgreSQL
     loadModuleMetadata,
     saveModuleMetadata,
     finishLibrary,
+    clearModuleProblems,
+    saveModuleProblem,
     indexStatus,
     newDbBuilder,
     HealthCheck (..),
@@ -209,7 +211,7 @@ instance Exception SettingsChanged where
 prepareBuild :: Connection -> BuildMode -> T.Text -> IO (M.Map SourceModule T.Text)
 prepareBuild conn mode settings = case mode of
   Fresh -> orThrow $ flip run conn $ transactionNoRetry ReadCommitted Write do
-    Tx.sql "TRUNCATE library_items, exports, indexed_modules, module_metadata, indexed_libraries, index_run RESTART IDENTITY;"
+    Tx.sql "TRUNCATE library_items, exports, indexed_modules, module_metadata, module_problems, indexed_libraries, index_run RESTART IDENTITY;"
     Tx.statement settings storeSettings
     pure mempty
   Resume -> resumeWith (const False)
@@ -320,8 +322,30 @@ saveModuleMetadata conn source metadata =
         ON CONFLICT (source_module) DO UPDATE SET metadata = EXCLUDED.metadata
       |]
 
+clearModuleProblems :: Connection -> LibName -> IO ()
+clearModuleProblems conn library =
+  orThrow $ flip run conn $
+    statement
+      (coerce library)
+      [resultlessStatement|
+        DELETE FROM module_problems WHERE split_part(source_module, ';', 1) = $1 :: text
+      |]
+
+saveModuleProblem :: Connection -> SourceModule -> T.Text -> T.Text -> T.Text -> IO ()
+saveModuleProblem conn source kind phase detail =
+  orThrow $ flip run conn $
+    statement
+      (encodeSourceModule source, kind, phase, detail)
+      [resultlessStatement|
+        INSERT INTO module_problems (source_module, kind, phase, detail)
+        VALUES ($1 :: text, $2 :: text, $3 :: text, $4 :: text)
+        ON CONFLICT (source_module) DO UPDATE
+          SET kind = EXCLUDED.kind, phase = EXCLUDED.phase,
+              detail = EXCLUDED.detail, recorded_at = now()
+      |]
+
 -- | In one transaction, delete the modules of the library that are not listed
--- and mark the library complete.
+-- and mark the library complete, unless some module of it has a problem.
 finishLibrary :: Connection -> LibName -> [SourceModule] -> IO ()
 finishLibrary conn library modules =
   orThrow $ flip run conn $ transaction ReadCommitted Write do
@@ -348,8 +372,10 @@ finishLibrary conn library modules =
     Tx.statement
       (coerce library)
       [resultlessStatement|
-        INSERT INTO indexed_libraries (library, complete) VALUES ($1 :: text, true)
-        ON CONFLICT (library) DO UPDATE SET complete = true
+        INSERT INTO indexed_libraries (library, complete)
+        SELECT $1 :: text, NOT EXISTS (
+          SELECT FROM module_problems WHERE split_part(source_module, ';', 1) = $1 :: text)
+        ON CONFLICT (library) DO UPDATE SET complete = EXCLUDED.complete
       |]
 
 encodeSourceModule :: SourceModule -> T.Text
@@ -399,8 +425,17 @@ indexStatus conn = orThrow $ flip run conn $ transactionNoRetry RepeatableRead R
             SELECT (split_part(source_module, ';', 1) || ': ' || count(*) || ' fingerprinted modules') :: text
             FROM indexed_modules GROUP BY split_part(source_module, ';', 1) ORDER BY 1
             |]
+        recorded <- Tx.statement () [singletonStatement|
+          SELECT (to_regclass('module_problems') IS NOT NULL) :: boolean
+          |]
+        problems <- if not recorded then pure [] else
+          V.toList <$> Tx.statement () [vectorStatement|
+            SELECT (kind || ' (' || phase || ') ' || source_module || ': ' || left(regexp_replace(detail, '\\s+', ' ', 'g'), 200)) :: text
+            FROM module_problems ORDER BY kind DESC, source_module
+            |]
         pure $ ["Resumable schema. Settings " <> maybe "absent." (const "recorded.") settings, missing]
           <> libraries
+          <> problems
     pure (V.toList counts <> [exports] <> details)
 
 -- | Completion and module counts per library, and the state of the final
@@ -479,7 +514,9 @@ deleteOtherModules =
         DELETE FROM exports
         WHERE source_module IS NULL OR NOT (source_module = ANY ($1 :: text[]))),
       m AS (
-        DELETE FROM module_metadata WHERE NOT (source_module = ANY ($1 :: text[])))
+        DELETE FROM module_metadata WHERE NOT (source_module = ANY ($1 :: text[]))),
+      p AS (
+        DELETE FROM module_problems WHERE NOT (source_module = ANY ($1 :: text[])))
     DELETE FROM indexed_modules WHERE NOT (source_module = ANY ($1 :: text[]))
   |]
 

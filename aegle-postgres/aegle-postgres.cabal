@@ -20,6 +20,7 @@ data-files:
     migration/202603071213_init.sql
     migration/202612020000_resumable_indexing.sql
     migration/202612220000_library_progress.sql
+    migration/202612230000_module_problems.sql
 
 source-repository head
   type: git

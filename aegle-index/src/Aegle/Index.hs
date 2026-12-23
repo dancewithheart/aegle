@@ -44,8 +44,10 @@ import Agda.Utils.Hash (Hash, combineHashes, hashText, hashTextFile)
 import Agda.Utils.Impossible (__IMPOSSIBLE__)
 import Agda.Utils.Maybe (ifJustM)
 import Agda.Version qualified
+import Control.Exception (AsyncException (HeapOverflow), catch, try)
 import Control.Foldl qualified as Foldl
 import Data.HashMap.Strict qualified as HM
+import Data.Graph (flattenSCC, stronglyConnComp)
 import Data.IORef
 import Data.Word (Word64)
 import Data.Map.Strict qualified as M
@@ -59,6 +61,7 @@ import Prettyprinter qualified as P
 import Prettyprinter.Render.Terminal qualified as P
 import System.Directory
 import System.Mem (performMajorGC)
+import System.Timeout (timeout)
 import GHC.Clock (getMonotonicTime)
 
 --------------------------------------------------------------------------------
@@ -68,6 +71,10 @@ data Config = Config
   { libraryConfigs :: [LibraryConfig],
     -- | Time limit for translating one definition, in seconds
     definitionTimeout :: Maybe Double,
+    -- | Time limit for loading or translating one module, in seconds. The
+    -- modules it imports from the configuration are loaded before it and do
+    -- not count.
+    moduleTimeout :: Maybe Double,
     -- | Modules already indexed, with their fingerprints. They are not
     -- translated again if their fingerprint is unchanged.
     indexedModules :: M.Map TS.SourceModule T.Text
@@ -103,6 +110,7 @@ data Checked = Checked
     -- of configured sources do not describe what is loaded.
     reusable :: Bool,
     definitionTimeout :: Maybe Double,
+    moduleTimeout :: Maybe Double,
     logger :: Logger
   }
 
@@ -156,6 +164,7 @@ validate config logger = do
       { libraries = dependencyOrder libraries,
         reusable = null mismatches,
         definitionTimeout = config.definitionTimeout,
+        moduleTimeout = config.moduleTimeout,
         logger
       }
 
@@ -227,6 +236,11 @@ data Run = Run
     transparent :: IORef (M.Map T.Text (S.Set TransparentKey)),
     -- | Fingerprints of the modules in the database.
     indexed :: IORef (M.Map TS.SourceModule T.Text),
+    -- | Modules that could not be loaded in this run. Their importers are
+    -- not tried.
+    broken :: IORef (S.Set T.Text),
+    -- | Modules whose translation failed in this run.
+    untranslated :: IORef (S.Set T.Text),
     -- | Every configured top-level module.
     files :: M.Map T.Text (Library, ModuleFile),
     -- | The library of every indexed top-level module.
@@ -285,6 +299,8 @@ newRun checked store indexedModules reporter = do
   transparent <- newIORef mempty
   indexed <- newIORef (if checked.reusable then indexedModules else mempty)
   agda <- newAgdaSession
+  broken <- newIORef mempty
+  untranslated <- newIORef mempty
   let run =
         Run
           { store = if checked.reusable then store else store {saveMetadata = \_ _ -> pure ()},
@@ -334,7 +350,7 @@ saveRow :: Run -> TS.SourceModule -> Row -> IO ()
 saveRow run key row = do
   modifyIORef' run.graph \Graph {..} ->
     Graph {rows = M.insert (coerce key.moduleName) row rows, ..}
-  run.store.saveMetadata key (encodeRow row)
+  run.store.saveMetadata key (encodeRow row) `catch` (throwIO . StoreFailure)
 
 --------------------------------------------------------------------------------
 -- Collection
@@ -342,18 +358,32 @@ saveRow run key row = do
 collectLibrary :: Run -> Library -> IO ()
 collectLibrary run lib = withLibraryEvents run lib Collect (length lib.modules) \report -> do
   let total = length lib.modules
-  for_ (zip [1 ..] lib.modules) \(i, m) ->
+  run.store.libraryStarted (coreLibName lib)
+  ordered <- importOrder run lib
+  for_ (zip [1 ..] ordered) \(i, (m, imports)) ->
     currentRecord run lib m >>= \case
       Just _ -> report $ ModuleCached i total m.file
       Nothing -> do
-        report $ ModuleStarted i total m.file
-        start <- getMonotonicTime
-        record <- collectModule run lib m
-        end <- getMonotonicTime
-        report $
-          if record.importOnly
-            then ModuleSkipped i total m.file (end - start)
-            else ModuleFinished i total m.file (end - start)
+        broken <- readIORef run.broken
+        outcome <- case filter (`S.member` broken) imports of
+          [] -> do
+            report $ ModuleStarted i total m.file
+            start <- getMonotonicTime
+            guarded run Collect (collectModule run lib m) >>= \case
+              Left problem -> pure (Just problem)
+              Right record -> do
+                end <- getMonotonicTime
+                report $
+                  if record.importOnly
+                    then ModuleSkipped i total m.file (end - start)
+                    else ModuleFinished i total m.file (end - start)
+                pure Nothing
+          blockers ->
+            pure $ Just Problem {kind = Blocked, phase = Collect, detail = "imports " <> T.intercalate ", " blockers}
+        for_ outcome \problem -> do
+          modifyIORef' run.broken (S.insert m.moduleName)
+          run.store.saveProblem (sourceModule lib m) problem
+          report $ ModuleIncomplete i total m.file problem
   records <- for lib.modules (currentRecord run lib)
   case lib.policy of
     AllExcept opaques -> do
@@ -364,6 +394,49 @@ collectLibrary run lib = withLibraryEvents run lib Collect (length lib.modules) 
             P.<+> "Unmatched exclusions found:"
             P.<+> P.pretty (T.intercalate ", " (S.toList unmatched))
     None -> pure ()
+
+-- | The modules of a library, each after the modules of the library that it
+-- imports, with all their imports. Only modules without a current record are
+-- parsed.
+importOrder :: Run -> Library -> IO [(ModuleFile, [T.Text])]
+importOrder run lib = do
+  rows <- (.rows) <$> readIORef run.graph
+  let unknown = [m | m <- lib.modules, M.notMember m.moduleName rows]
+  parsed <-
+    if null unknown
+      then pure mempty
+      else inLibrary run.agda lib do
+        fmap M.fromList $ for unknown \m ->
+          -- a file that does not parse fails when it is collected
+          (m.moduleName,) <$> (importedModules <$> parseFile m.file) `catchError` \_ -> pure []
+  let importsOf m =
+        maybe (M.findWithDefault [] m.moduleName parsed) (.imports) (M.lookup m.moduleName rows)
+  pure $
+    concatMap flattenSCC $
+      stronglyConnComp [((m, imports), m.moduleName, imports) | m <- lib.modules, let imports = importsOf m]
+
+-- | Load or translate one module. Its failure, timeout or heap exhaustion is
+-- returned, so that the run can continue. Database errors are thrown.
+guarded :: Run -> Phase -> IO a -> IO (Either Problem a)
+guarded run phase act = go True
+  where
+    go retry =
+      try limited >>= \case
+        Right (Just a) -> pure (Right a)
+        Right Nothing -> problem TimedOut "exceeded the module time limit"
+        Left e
+          | Just (failure :: IndexFailure) <- fromException e ->
+              problem Failed $ maybe "" (<> ": ") failure.definition <> T.take 2000 failure.cause
+          | Just HeapOverflow <- fromException e -> do
+              resetAgdaSession run.agda
+              performMajorGC
+              -- the cached interfaces may have filled the heap
+              if retry then go False else problem Failed "heap limit exceeded"
+          | otherwise -> throwIO e
+    limited = case run.checked.moduleTimeout of
+      Nothing -> Just <$> act
+      Just secs -> timeout (round (secs * 1e6)) act
+    problem kind detail = pure $ Left Problem {..}
 
 -- | Load a module, decide the transparency of its public names and save its
 -- record, together with the imports of every module loaded on the way.
@@ -511,37 +584,48 @@ translateLibrary run emit firstPass lib = do
           _ -> Nothing
         current = isJust fingerprint && M.lookup (sourceModule lib m) indexed == fingerprint
     pure (m, record, fromMaybe "uncached" fingerprint, current)
+  broken <- readIORef run.broken
+  untranslated <- readIORef run.untranslated
+  let unavailable (m, _, _, _) = m.moduleName `S.member` broken || m.moduleName `S.member` untranslated
+      send m fingerprint content =
+        withBuilderContext (libraryText lib) Translate m.file $
+          emit TS.ModuleFragment {source = sourceModule lib m, fingerprint, content}
+  -- keep the data of an earlier run for modules that cannot be indexed now
+  when firstPass $
+    for_ (filter unavailable planned) \(m, _, fingerprint, _) -> send m fingerprint Nothing
   -- the second pass visits only what changed, and reports nothing otherwise
-  let visited
-        | firstPass = planned
-        | otherwise = [p | p@(_, _, _, False) <- planned]
+  let visited =
+        [p | p@(_, _, _, current) <- planned, not (unavailable p), firstPass || not current]
       total = length visited
   unless (not firstPass && total == 0) $
     withLibraryEvents run lib Translate total \report ->
-      for_ (zip [1 ..] visited) \(i, (m, record, fingerprint, current)) -> do
-        let key = sourceModule lib m
-            send content =
-              withBuilderContext (libraryText lib) Translate m.file $
-                emit TS.ModuleFragment {source = key, fingerprint, content}
+      for_ (zip [1 ..] visited) \(i, (m, record, fingerprint, current)) ->
         if current
           then do
             report $ ModuleCached i total m.file
-            send Nothing
+            send m fingerprint Nothing
           else do
             report $ ModuleStarted i total m.file
             start <- getMonotonicTime
             let skipped = maybe False (.importOnly) record
-            content <-
+            translated <-
               if skipped || maybe False (.cubical) record
-                then pure mempty
-                else translateModule run lib m report
-            send (Just content)
-            modifyIORef' run.indexed (M.insert key fingerprint)
-            end <- getMonotonicTime
-            report $
-              if skipped
-                then ModuleSkipped i total m.file (end - start)
-                else ModuleFinished i total m.file (end - start)
+                then pure (Right mempty)
+                else guarded run Translate (translateModule run lib m report)
+            case translated of
+              Left problem -> do
+                modifyIORef' run.untranslated (S.insert m.moduleName)
+                run.store.saveProblem (sourceModule lib m) problem
+                send m fingerprint Nothing
+                report $ ModuleIncomplete i total m.file problem
+              Right content -> do
+                send m fingerprint (Just content)
+                modifyIORef' run.indexed (M.insert (sourceModule lib m) fingerprint)
+                end <- getMonotonicTime
+                report $
+                  if skipped
+                    then ModuleSkipped i total m.file (end - start)
+                    else ModuleFinished i total m.file (end - start)
 
 translateModule :: Run -> Library -> ModuleFile -> (Step -> IO ()) -> IO TS.LibraryFragment
 translateModule run lib m reportStep = inLibrary run.agda lib do
@@ -619,9 +703,20 @@ isImportOnly src = case topDeclarations src of
     bareImport (C.Import C.DontOpen _ _ _ _) = True
     bareImport _ = False
 
+-- | Every module imported anywhere in a file.
 importedModules :: Source -> [T.Text]
-importedModules src =
-  [T.pack (prettyShow name) | C.Import _ _ name _ _ <- topDeclarations src]
+importedModules src = concatMap go (C.modDecls src.srcModule)
+  where
+    go = \case
+      C.Import _ _ name _ _ -> [T.pack (prettyShow name)]
+      C.Module _ _ _ _ ds -> concatMap go ds
+      C.Private _ _ ds -> concatMap go ds
+      C.Abstract _ ds -> concatMap go ds
+      C.Mutual _ ds -> concatMap go ds
+      C.InstanceB _ ds -> concatMap go ds
+      C.Opaque _ ds -> concatMap go ds
+      C.FunClause _ _ _ wh _ -> concatMap (concatMap go) (toList wh)
+      _ -> []
 
 --------------------------------------------------------------------------------
 -- Agda sessions
@@ -643,7 +738,8 @@ newAgdaSession = do
   -- in blocks of 4 KiB; 0 means no limit
   maxHeap <- (* 4096) . fromIntegral . maxHeapSize <$> getGCFlags
   let limit = 3 * 1024 * 1024 * 1024
-      cacheLimit = if maxHeap == 0 then limit else min limit (maxHeap `div` 2)
+      -- leave room for the module being checked and for copying collection
+      cacheLimit = if maxHeap == 0 then limit else min limit (maxHeap `div` 4)
   pure AgdaSession {..}
 
 inLibrary :: AgdaSession -> Library -> TCM a -> IO a
@@ -684,6 +780,11 @@ setUpLibrary lib = do
       _ -> __IMPOSSIBLE__
   checkAndSetOptionsFromPragma libOpts
   importPrimitiveModules
+
+resetAgdaSession :: AgdaSession -> IO ()
+resetAgdaSession session = do
+  writeIORef session.persistent Nothing
+  writeIORef session.setup Nothing
 
 -- | Drop the decoded interfaces if the live heap exceeds the limit. Without
 -- RTS statistics the heap cannot be measured and nothing is kept.

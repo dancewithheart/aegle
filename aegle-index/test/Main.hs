@@ -95,7 +95,7 @@ tests = testGroup "Aegle.Index"
         events <- newIORef []
         fragments <-
           Index.index
-            (Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture] (Just 0.5) mempty)
+            (Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture] (Just 0.5) Nothing mempty)
             silentLogger
             (\e -> modifyIORef events (e :))
             (Foldl.generalize (Foldl.premap DB.moduleContent Foldl.list))
@@ -143,7 +143,7 @@ tests = testGroup "Aegle.Index"
       result <-
         try @DuplicateModules $
           Index.index
-            (Index.Config [Index.LibraryConfig Index.None p | p <- [as, bs]] Nothing mempty)
+            (Index.Config [Index.LibraryConfig Index.None p | p <- [as, bs]] Nothing Nothing mempty)
             silentLogger
             Index.silentReporter
             (Foldl.generalize Foldl.length)
@@ -156,7 +156,7 @@ tests = testGroup "Aegle.Index"
       user <- getDataFileName "test/fixtures/dependency-user"
       fragments <-
         Index.index
-          (Index.Config [Index.LibraryConfig Index.None p | p <- [base, user]] Nothing mempty)
+          (Index.Config [Index.LibraryConfig Index.None p | p <- [base, user]] Nothing Nothing mempty)
           silentLogger
           Index.silentReporter
           (Foldl.generalize (Foldl.premap DB.moduleContent Foldl.list))
@@ -210,15 +210,15 @@ tests = testGroup "Aegle.Index"
           paths -> assertFailure $ "expected Barrel to be skipped, got " <> show paths
   , testCase "open import is still typechecked" do
       fixture <- getDataFileName "test/fixtures/open-import"
-      result <-
-        try @Index.IndexFailure $
-          Index.index (config fixture) silentLogger Index.silentReporter (Foldl.generalize Foldl.length)
-      case result of
-        Left failure ->
-          assertBool "the missing module should be reported" $
-            "Missing.NotThere" `isInfixOf` T.unpack failure.cause
-              || "OpenMissing.agda" `isInfixOf` failure.source
-        Right n -> assertFailure $ "indexing succeeded with " <> show n <> " fragments"
+      events <- newIORef []
+      _ <-
+        Index.index (config fixture) silentLogger (\e -> modifyIORef events (e :)) (Foldl.generalize Foldl.length)
+      problems <- (\es -> [p | Index.ModuleIncomplete _ _ _ p <- map (.step) es]) <$> readIORef events
+      case problems of
+        [p] -> do
+          p.kind @?= Index.Failed
+          assertBool (T.unpack p.detail) $ "Missing.NotThere" `T.isInfixOf` p.detail
+        _ -> assertFailure $ "expected one failed module, got " <> show problems
   , testCase "incremental indexing gives the result of a full index" do
       dir <- incrementalDir
       let source lib name = dir </> lib </> "src" </> name <.> "agda"
@@ -259,12 +259,56 @@ tests = testGroup "Aegle.Index"
       full <- flip (incrementally' [base, user]) mempty =<< memoryStore
       changed.modules @?= full.modules
       sort (nub changed.collected) @?= ["Base", "User"]
+  , testCase "failed, timed-out and blocked modules are recorded and retried" do
+      dir <- (</> "aegle-index-test-problems") <$> getTemporaryDirectory
+      removePathForcibly dir
+      let source name = dir </> "problems" </> "src" </> name <.> "agda"
+      createDirectoryIfMissing True (dir </> "problems" </> "src")
+      writeFile (dir </> "problems" </> "problems.agda-lib") "name: problems\ninclude: src\n"
+      writeFile (source "Fine") "module Fine where\npostulate A : Set\n"
+      writeFile (source "Wrong") "module Wrong where\npostulate A : Set\nwrong : A\nwrong = Set\n"
+      writeFile (source "Slow") $
+        unlines
+          [ "module Slow where",
+            "open import Agda.Builtin.Nat",
+            "open import Agda.Builtin.Equality",
+            "ack : Nat → Nat → Nat",
+            "ack zero n = suc n",
+            "ack (suc m) zero = ack m 1",
+            "ack (suc m) (suc n) = ack m (ack (suc m) n)",
+            "slow : ack 4 2 ≡ 0",
+            "slow = refl"
+          ]
+      -- imported below a module, after the alphabetically later dependency
+      writeFile (source "Before") "module Before where\nmodule M where\n  open import Slow\n"
+
+      problems <- newIORef mempty
+      store <- memoryStoreWith problems
+      let library = Index.LibraryConfig Index.None (dir </> "problems")
+          index stored = do
+            checked <- Index.validate (Index.Config [library] Nothing (Just 5) mempty) silentLogger
+            fragments <-
+              Index.runChecked checked store (fmap fst stored) (\_ -> pure ()) (Foldl.generalize Foldl.list)
+            pure $ foldl' applyFragment stored fragments
+          names = sort . mapMaybe (\k -> [coerce k.moduleName | coerce k.library == ("problems" :: T.Text)] !? 0) . M.keys
+          kinds = map (\(k, v) -> (coerce k.moduleName :: T.Text, v.kind)) . M.toList <$> readIORef problems
+
+      first <- index mempty
+      names first @?= ["Fine"]
+      recorded <- kinds
+      recorded @?= [("Before", Index.Blocked), ("Slow", Index.TimedOut), ("Wrong", Index.Failed)]
+
+      writeFile (source "Wrong") "module Wrong where\npostulate A : Set\n"
+      writeFile (source "Slow") "module Slow where\npostulate B : Set\n"
+      second <- index first
+      names second @?= ["Before", "Fine", "Slow", "Wrong"]
+      kinds >>= (@?= [])
   ]
   where
     incrementally store libs = incrementally' libs store
 
-    config fixture = Index.Config [Index.LibraryConfig Index.None fixture] Nothing mempty
-    autoConfig fixture = Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture] Nothing mempty
+    config fixture = Index.Config [Index.LibraryConfig Index.None fixture] Nothing Nothing mempty
+    autoConfig fixture = Index.Config [Index.LibraryConfig (Index.AllExcept mempty) fixture] Nothing Nothing mempty
 
     -- index the libraries on top of the modules already stored
     incrementally' ::
@@ -273,7 +317,7 @@ tests = testGroup "Aegle.Index"
       M.Map DB.SourceModule (T.Text, String) ->
       IO Result
     incrementally' libs store stored = do
-      checked <- Index.validate (Index.Config libs Nothing mempty) silentLogger
+      checked <- Index.validate (Index.Config libs Nothing Nothing mempty) silentLogger
       events <- newIORef []
       fragments <-
         Index.runChecked
@@ -290,25 +334,31 @@ tests = testGroup "Aegle.Index"
             , Index.ModuleStarted _ _ path <- [e.step]
             , e.library /= "agda-builtins"
             ]
-          apply m f = case f.content of
-            Just content -> M.insert f.source (f.fingerprint, show content) m
-            Nothing -> m
       pure
         Result
-          { modules = foldl' apply stored fragments,
+          { modules = foldl' applyFragment stored fragments,
             collected = started Index.Collect,
             translated = started Index.Translate
           }
 
     memoryStore :: IO Index.Store
-    memoryStore = do
+    memoryStore = newIORef mempty >>= memoryStoreWith
+
+    memoryStoreWith :: IORef (M.Map DB.SourceModule Index.Problem) -> IO Index.Store
+    memoryStoreWith problems = do
       rows <- newIORef mempty
       pure
         Index.Store
           { loadMetadata = readIORef rows,
             saveMetadata = \k v -> modifyIORef rows (M.insert k v),
+            libraryStarted = \lib -> modifyIORef problems (M.filterWithKey (\k _ -> k.library /= lib)),
+            saveProblem = \k v -> modifyIORef problems (M.insert k v),
             libraryFinished = \_ _ -> pure ()
           }
+
+    applyFragment m f = case f.content of
+      Just content -> M.insert f.source (f.fingerprint, show content) m
+      Nothing -> m
 
     silentLogger :: Index.Logger
     silentLogger _ _ = pure ()

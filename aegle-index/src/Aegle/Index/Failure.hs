@@ -1,6 +1,7 @@
 -- | Indexing failures annotated with the work in progress.
 module Aegle.Index.Failure
   ( IndexFailure (..),
+    StoreFailure (..),
     DefinitionFailure (..),
     withDefinitionContext,
     withModuleContext,
@@ -35,6 +36,14 @@ data IndexFailure = IndexFailure
   }
   deriving stock (Show)
 
+-- | Saving to the database failed. This is not a problem of the module being
+-- processed, so it aborts the run.
+newtype StoreFailure = StoreFailure E.SomeException
+  deriving stock (Show)
+
+instance Exception StoreFailure where
+  displayException (StoreFailure e) = E.displayException e
+
 instance Exception IndexFailure where
   displayException IndexFailure {..} =
     T.unpack . T.unlines $
@@ -57,7 +66,8 @@ withDefinitionContext name m = catchSync m \ex -> case E.fromException ex of
 
 -- | Annotate synchronous failures with the library, phase and source file.
 withModuleContext :: T.Text -> Phase -> FilePath -> TCM a -> TCM a
-withModuleContext library phase source m = catchSync m \ex ->
+withModuleContext library phase source m = catchSync m \ex -> do
+  for_ (E.fromException ex) \(failure :: StoreFailure) -> liftIO $ E.throwIO failure
   case (E.fromException ex, E.fromException ex) of
     (Just (failure :: IndexFailure), _) -> liftIO $ E.throwIO failure
     (_, Just (DefinitionFailure {..})) ->
