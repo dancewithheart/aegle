@@ -8,6 +8,25 @@ record Magma (A : Set) : Set where
 data Same {A : Set} (x : A) : A → Set where
   refl : Same x x
 
+-- The laws of a known magma are stated with its operation.
+module Laws {A : Set} (M : Magma A) where
+  open Magma M
+  itself : ∀ x y → Same (mul x y) (mul x y)
+  itself x y = refl
+
+module _ {A : Set} where
+  first : A → A → A
+  first x _ = x
+
+  firstMagma : Magma A
+  firstMagma = record { mul = first }
+
+  secondMagma : Magma A
+  secondMagma = record { mul = λ _ y → y }
+
+  open Laws firstMagma public renaming (itself to same-first)
+  open Laws secondMagma public renaming (itself to same-second)
+
 module Pointwise {A : Set} (M : Magma A) where
   open Magma M
 

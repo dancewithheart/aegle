@@ -252,6 +252,14 @@ resumeTests url =
         sort exported @?= ["One", "left", "one", "right"]
         constructors <- namesWithParts conn ["one"]
         sort (nubOrd [path | (_, path, _) <- constructors]) @?= ["Renaming", "Renaming.One"]
+  , testCase "fields of known records are replaced by the definitions they hold" $ withFixtures \dir -> do
+      _ <- runIndex url Fresh [renaming dir]
+      withConnection url \conn -> do
+        let mentions x name = map (\i -> T.count x (T.pack (show i.signature))) <$> lookupItems conn name Nothing 5
+        mentions "first" "same-first" >>= (@?= [2])
+        mentions "mul" "same-first" >>= (@?= [0])
+        -- here mul x y is y
+        mentions "mul" "same-second" >>= (@?= [0])
   , testCase "functions whose parameters Agda drops keep their names" $ withFixtures \dir -> do
       _ <- runIndex url Fresh [renaming dir]
       withConnection url \conn -> do

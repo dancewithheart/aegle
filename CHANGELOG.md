@@ -17,6 +17,8 @@ and this project adheres to the
   are indexed under these names. Existing indexes must be rebuilt to contain them.
 - Statements keep the names of functions such as `Tensor.Legwise.kron`, defined in a
   module over a record. Before, such functions were replaced by their definitions.
+- Fields of known records are replaced by their values if these are definitions.
+  For example, `Data.Integer.Properties.i⊓j≤i` is stored as `i ⊓ j ≤ i`.
 - `aegle search` writes candidate timings to `~/.local/state/aegle/search` instead of
   `.aegle-log` in the current directory.
 

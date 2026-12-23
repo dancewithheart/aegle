@@ -47,7 +47,7 @@ translateTerm ty = \case
 
 translateNode :: Type -> Term -> Transl TS.Term
 translateNode ty v = do
-  v <- reduceTransparentDef =<< instantiate v
+  v <- evaluateField =<< reduceTransparentDef =<< instantiate v
 
   let bad s t =
         aegleError
@@ -98,6 +98,30 @@ translateNode ty v = do
             translateSpined (translateDef f' def.defType) head' def.defType (map Apply pars <> es)
           Nothing -> reduced =<< reduceProjectionLike v
     _ -> reduced v
+
+-- | Replace a field of a known record by its value if that is a definition or a
+-- variable applied to arguments: @_≲_ ≤-totalPreorder x y@ becomes @x ≤ y@. The
+-- standard library states the laws of ⊓ and ⊔ on numbers with such fields.
+-- Only the record is unfolded, not its arguments. If the value is something
+-- else, such as a λ without arguments, the field keeps its name.
+evaluateField :: Term -> Transl Term
+evaluateField v = go (20 :: Int) v
+  where
+    go n = \case
+      Def f es
+        | any isField es ->
+            if n == 0
+              then pure v
+              else do
+                w <- locallyReduceDefs (OnlyReduceDefs (S.singleton f)) (reduce (Def f es))
+                case w of
+                  Def g _ | g /= f -> go (n - 1) w
+                  Var _ _ -> pure w
+                  _ -> pure v
+      w -> pure w
+    isField = \case
+      Proj {} -> True
+      _ -> False
 
 -- | Agda calls a function projection-like if its first arguments are the
 -- parameters of the type of the next one, as in a module over a ring:
