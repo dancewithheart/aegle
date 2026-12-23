@@ -297,6 +297,25 @@ character offset within the indexed file. Generated modules may have different
 offsets from their originals. An empty result has `results: []`. Query errors
 go to stderr with a nonzero exit code.
 
+### Imports and outlines
+
+`aegle import` suggests where to import a name from. Without a name it reads Agda's
+messages from the standard input. It ranks modules by how often the libraries in
+`AGDA_DIR` import the name from them; the standard library is not counted.
+
+```bash
+aegle import +-comm --file src/Example.agda
+agda src/Example.agda | aegle import
+```
+
+`aegle outline` lists the signatures of a module or a file, with line numbers. It
+reads the source and needs no database.
+
+```bash
+aegle outline Data.Nat.Properties ⊔-comm
+aegle outline src/Example.agda
+```
+
 ### Serve the web UI
 
 Serve the web UI with the generated HTML:
