@@ -83,7 +83,11 @@ with synthesised code:
 stack build
 ```
 
-Alternatively, build with Cabal, GHC 9.14.1 and Agda 2.9.0 (see `cabal.project`):
+Aegle needs Agda 2.10. `cabal.project` pins a patched revision from a local
+clone at `/home/piter/agda`; change `location` there for another machine. The
+Stack configuration has not been updated. Build with Cabal and GHC 9.14.1.
+If Cabal fails to re-fetch the submodules of its Agda checkout after a change
+to `cabal.project`, remove `dist-newstyle/src` and build again.
 
 ```sh
 cabal build exe:aegle

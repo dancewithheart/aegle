@@ -74,7 +74,7 @@ translateTerm ty v = do
     Con ch ci es -> do
       Just ((_, _, pars), ty) <- getConType ch ty
       translateSpined (translateCon ch ci ty pars) (Con ch ci) ty es
-    Lam v b -> translateLam ty v b
+    Lam info b -> translateLam ty (lamArgInfo info) b
     Lit x -> translateLit x
     v@MetaV {} -> bad "unsolved metavariable" v
     v@DontCare {} -> bad "irrelevant term" v
