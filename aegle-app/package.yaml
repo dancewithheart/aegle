@@ -129,10 +129,13 @@ tests:
       - aegle-core
       - aegle-index
       - aegle-postgres
+      - aegle-search
+      - containers
       - directory
       - filepath
       - foldl
       - hasql
+      - prettyprinter
       - tasty
       - tasty-hunit
       - text

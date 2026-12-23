@@ -22,6 +22,10 @@ module Aegle.Database.Backend.PostgreSQL
     exportItems,
     lookupItems,
     statementUsers,
+    namesWithParts,
+    foldStatements,
+    smallDefinitions,
+    maxStatementBytes,
   )
 where
 
@@ -34,6 +38,7 @@ import Control.Foldl qualified as Foldl
 import Data.ByteString qualified as BS
 import Data.Int
 import Data.List.NonEmpty qualified as NE
+import Data.Map.Lazy qualified as Lazy (fromList)
 import Data.Map.Strict qualified as M
 import Data.Set qualified as S
 import Data.Text qualified as T
@@ -985,6 +990,94 @@ statementUsers conn names library limit = do
           <$> Decoders.column (Decoders.nonNullable Decoders.int8)
           <*> Decoders.column nonNullQNameDec
           <*> Decoders.column nonNullTermDec
+
+-- | The names that contain one of the given parts between underscores, with
+-- the module that exports them and the definition that statements mention.
+-- A name without underscores is its own only part.
+namesWithParts :: Connection -> [T.Text] -> IO [(T.Text, T.Text, QName)]
+namesWithParts conn parts =
+  orThrow $ flip run conn $ statement () $ dynamicallyParameterized sql rows False
+  where
+    sql =
+      "SELECT DISTINCT e.export_as_unqual, e.export_as_qual_, coalesce(i.copy_of, e.canonical_name)"
+        <> " FROM exports e LEFT JOIN library_items i ON i.canonical_name = e.canonical_name"
+        <> " WHERE string_to_array(e.export_as_unqual, '_') && "
+        <> Snippet.param parts
+        <> " UNION SELECT substring(canonical_name FROM '[^.]*$'), split_part(canonical_name, ';', 2), coalesce(copy_of, canonical_name)"
+        <> " FROM library_items WHERE string_to_array(substring(canonical_name FROM '[^.]*$'), '_') && "
+        <> Snippet.param parts
+    rows = Decoders.rowList do
+      (,,)
+        <$> Decoders.column (Decoders.nonNullable Decoders.text)
+        <*> (modulePart <$> Decoders.column (Decoders.nonNullable Decoders.text))
+        <*> Decoders.column nonNullQNameDec
+    modulePart = T.dropEnd 1 . fst . T.breakOnEnd "."
+
+-- | Fold over the declarations whose statement, as written or unfolded, may
+-- mention a name from each group of one of the given alternatives. The caller
+-- must check the statements. The unfolded signature is not loaded: the field
+-- @signature@ holds the original one. Statements of more than
+-- 'maxStatementBytes' are left out: they are 2% of our index and most of its size.
+foldStatements ::
+  Connection ->
+  -- | defining library
+  Maybe T.Text ->
+  -- | substrings of the name
+  [T.Text] ->
+  NE.NonEmpty [[T.Text]] ->
+  (a -> [LibraryItem] -> IO a) ->
+  a ->
+  IO a
+foldStatements conn library substrings alternatives step = go (0 :: Int64)
+  where
+    go lastId acc = do
+      rows <- orThrow $ flip run conn $ statement () $ dynamicallyParameterized (sql lastId) decoder False
+      if null rows
+        then pure acc
+        else step acc (snd <$> rows) >>= go (foldl' max lastId (fst <$> rows))
+    decoder = Decoders.rowList do
+      canonicalName <- Decoders.column nonNullQNameDec
+      kind <- Decoders.column nonNullDefKindDec
+      originalSignature <- Decoders.column nonNullTermDec
+      moduleName <- Decoders.column $ Decoders.nonNullable $ coerce Decoders.text
+      position <- Decoders.column $ Decoders.nonNullable $ fromIntegral <$> Decoders.int4
+      copyOf <- Decoders.column $ Decoders.nullable $ Decoders.refine decodeQName Decoders.text
+      rowId <- Decoders.column $ Decoders.nonNullable Decoders.int8
+      pure (rowId, LibraryItem {signature = originalSignature, reexportedAs = [], ..})
+    sql lastId =
+      "SELECT i.canonical_name, i.kind, i.original_signature, i.module_name, i.position, i.copy_of, i.id::int8"
+        <> " FROM library_items i WHERE i.id > "
+        <> Snippet.param lastId
+        <> " AND "
+        <> small "i.original_signature"
+        <> foldMap (\lib -> " AND split_part(i.canonical_name, ';', 1) = " <> Snippet.param lib) library
+        <> foldMap (\x -> " AND position(" <> Snippet.param x <> " IN substring(i.canonical_name FROM '[^.]*$')) > 0") substrings
+        <> " AND "
+        <> parS (orS (mentions <$> alternatives))
+        <> " ORDER BY i.id LIMIT 500"
+    mentions groups = maybe "true" andS (NE.nonEmpty =<< traverse (fmap mentionsOne . NE.nonEmpty) groups)
+    mentionsOne names =
+      orS (contains "i.original_signature" <$> names)
+        <> " OR "
+        <> parS (small "i.signature" <> " AND " <> parS (orS (contains "i.signature" <$> names)))
+    small column = "octet_length(" <> column <> ") <= " <> Snippet.param (fromIntegral maxStatementBytes :: Int64)
+    contains :: Snippet.Snippet -> T.Text -> Snippet.Snippet
+    contains column text = "position(" <> Snippet.param (BS.take 255 (T.encodeUtf8 text)) <> " IN " <> column <> ") > 0"
+
+-- | The bodies of the definitions that searches may unfold, decoded on demand.
+-- Large bodies are proofs or computed data rather than abbreviations.
+smallDefinitions :: Connection -> IO (M.Map QName Term)
+smallDefinitions conn = orThrow $ flip run conn $ statement () $ dynamicallyParameterized sql rows False
+  where
+    sql = "SELECT canonical_name, body FROM library_items WHERE body IS NOT NULL AND octet_length(body) <= 2000"
+    rows = fmap Lazy.fromList $ Decoders.rowList do
+      name <- Decoders.column nonNullQNameDec
+      ~body <- decode <$> Decoders.column (Decoders.nonNullable Decoders.bytea)
+      pure (name, body)
+    decode = either (impossible "smallDefinitions") id . unflat
+
+maxStatementBytes :: Int
+maxStatementBytes = 32000
 
 parS :: Snippet.Snippet -> Snippet.Snippet
 parS s = "(" <> s <> ")"

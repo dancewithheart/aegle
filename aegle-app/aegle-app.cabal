@@ -51,6 +51,7 @@ library
   exposed-modules:
       Aegle.Cli
       Aegle.Cli.Export
+      Aegle.Cli.Find
       Aegle.Cli.Heartbeat
       Aegle.Cli.Index
       Aegle.Cli.Interactive
@@ -174,6 +175,7 @@ test-suite aegle-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      PatternTests
       Paths_aegle_app
   autogen-modules:
       Paths_aegle_app
@@ -206,11 +208,14 @@ test-suite aegle-app-test
     , aegle-core
     , aegle-index
     , aegle-postgres
+    , aegle-search
     , base >=4.7 && <5
+    , containers
     , directory
     , filepath
     , foldl
     , hasql
+    , prettyprinter
     , tasty
     , tasty-hunit
     , text

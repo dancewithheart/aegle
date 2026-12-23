@@ -180,7 +180,9 @@ search :: Command -> IO ()
 search Command {..} = do
   n <- displayLimit output
   withConnect connSetting \conn -> do
-    runQuery (newDbReader conn) timeout query output n (\err -> putError err >> exitFailure)
+    runQuery (newDbReader conn) timeout query output n (\err -> putError err >> hPutStrLn stderr hint >> exitFailure)
+  where
+    hint = "\nTo search with operators and without implicit arguments, use: aegle find PATTERN"
 
 searchWith :: DbReader IO -> Int -> T.Text -> IO ()
 searchWith dbReader timeout query =

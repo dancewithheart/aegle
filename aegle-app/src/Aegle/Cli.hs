@@ -3,6 +3,7 @@
 module Aegle.Cli (main) where
 
 import Aegle.Cli.Export qualified as Export
+import Aegle.Cli.Find qualified as Find
 import Aegle.Cli.Index qualified as Index
 import Aegle.Cli.Interactive qualified as Interactive
 import Aegle.Cli.Search qualified as Search
@@ -24,6 +25,7 @@ data Command
   | CheckConfig FilePath
   | Status Hasql.Connection.Setting.Setting
   | Search Search.Command
+  | Find Search.Command
   | Lookup Search.Lookup
   | Deps Search.Lookup
   | Uses Search.Lookup
@@ -39,6 +41,7 @@ instance HasParser Command where
           (CheckConfig <$> argSetting "CONFIG_FILE" "YAML library configuration" str),
         command "status" "Inspect index coverage without migrating or indexing" (Status <$> connectionSetting),
         search,
+        find,
         lookupCommand,
         command "deps" "List the constants that the statement of a declaration mentions" (Deps <$> nameQuery),
         command "uses" "List the declarations whose statement mentions a constant" (Uses <$> nameQuery),
@@ -82,6 +85,13 @@ instance HasParser Command where
         timeout <- longSetting "timeout" "TIMEOUT" "Search timeout in μs" auto 10000000
         output <- outputSettings
         pure $ Search Search.Command {..}
+
+      find = command "find" "Find declarations by the shape of their statement, written as in Agda source" do
+        connSetting <- connectionSetting
+        query <- argSetting "PATTERN" "For example: x ≤ y → y ≤ x → x ≡ y" str
+        timeout <- longSetting "timeout" "TIMEOUT" "Search timeout in μs" auto 30000000
+        output <- outputSettings
+        pure $ Find Search.Command {..}
 
       lookupCommand = command "lookup" "Look up a declaration or re-export by its name, qualified or not" (Lookup <$> nameQuery)
 
@@ -156,6 +166,7 @@ main = do
     CheckConfig file -> Index.checkConfig file
     Status conn -> Index.status conn
     Search cmd -> Search.search cmd
+    Find cmd -> Find.find cmd
     Lookup cmd -> Search.lookupDeclaration cmd
     Deps cmd -> Search.dependencies cmd
     Uses cmd -> Search.uses cmd

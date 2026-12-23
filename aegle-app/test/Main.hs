@@ -2,6 +2,7 @@
 -- AEGLE_TEST_DATABASE_URL is set; the database is overwritten.
 module Main (main) where
 
+import Aegle.Cli.Find (findItems)
 import Aegle.Cli.Index (indexInto, indexSettings, legacySettings)
 import Aegle.Cli.Search (compactResults)
 import Aegle.Core.Name (QName (..))
@@ -25,6 +26,7 @@ import Hasql.Encoders qualified as Encoders
 import Hasql.Session qualified as Session
 import Hasql.Statement (Statement (..))
 import Paths_aegle_app (getDataFileName)
+import PatternTests
 import System.Directory
 import System.Environment
 import System.FilePath
@@ -39,7 +41,7 @@ main = do
   setEnv "AGDA_DIR" agdaDir
   url <- lookupEnv "AEGLE_TEST_DATABASE_URL"
   defaultMain $ testGroup "Aegle index" $
-    outputTests <> settingsTests <> maybe [] (resumeTests . T.pack) url
+    outputTests <> patternTests <> settingsTests <> maybe [] (resumeTests . T.pack) url
 
 outputTests :: [TestTree]
 outputTests =
@@ -232,6 +234,24 @@ resumeTests url =
         other @?= []
         unqualified <- names "const" Nothing
         unqualified @?= direct
+  , testCase "find filters by names in the database and matches the statements" $ withFixtures \dir -> do
+      _ <- runIndex url Fresh [resume dir, alias dir]
+      withConnection url \conn -> do
+        let found query library =
+              either (fail . displayException) (pure . map (\(_, item) -> item.canonicalName.name) . snd)
+                =<< findItems conn library query
+        inConclusion <- found "Unit → Unit" Nothing
+        inConclusion @?= ["const"]
+        anywhere <- found "Unit" Nothing
+        sort anywhere @?= ["const", "unit"]
+        restricted <- found "uni : Unit" (Just "resume")
+        restricted @?= ["unit"]
+        other <- found "Unit" (Just "alias")
+        other @?= []
+        unfolded <- found "(A : Set) → Endo A" Nothing
+        unfolded @?= ["idEndo"]
+        unknown <- findItems conn Nothing "Unitt"
+        assertBool "unknown name" (isLeft unknown)
   ]
 
 data Interrupted = Interrupted

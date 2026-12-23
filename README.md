@@ -228,6 +228,37 @@ stack exec aegle -- search ': (A B : U) → (A → B) → A → B'
 stack exec aegle -- interactive
 ```
 
+### Find a statement by its shape
+
+`aegle find` takes a pattern in Agda source syntax, with operators and without
+implicit arguments:
+
+```sh
+aegle find 'x ≤ y → y ≤ x → x ≡ y'
+aegle find 'Prime p → p ∣ m * n → p ∣ m ⊎ p ∣ n'
+aegle find '(m n : ℕ) → m + n ≡ n + m'
+aegle find 'comm : _*_, ℤ' --library standard-library-2.4 --json
+```
+
+- `_` matches anything. Single letters (`x`, `A₁`), plurals (`xs`) and names bound
+  by a quantifier are variables; a variable stands for the same term everywhere.
+- A pattern with `→` describes the whole statement. Its premises match different
+  hypotheses in any order, and the statement may have more. `⊢ P` matches a
+  conclusion. Any other pattern may occur anywhere in the statement.
+- Commas separate patterns that must all match. Names before a colon must occur
+  in the name of the declaration.
+- Definitions are unfolded where needed, so the first pattern finds
+  `Antisymmetric _≡_ _≤_`. An equation also matches with its sides exchanged.
+
+Results show the declaration as written, with the headers of the enclosing
+modules, if `AGDA_DIR` registers the indexed libraries. The best matches come
+first: those in the conclusion with the fewest additional hypotheses.
+
+Limits: this is first-order matching, without currying or other isomorphisms;
+use `search` for those. Fixities are not indexed, so `find` assumes those of the
+standard library; add parentheses around other operators. Statements above 32 kB
+are not searched.
+
 ### Compact search and declaration lookup
 
 ```sh

@@ -8,6 +8,7 @@ and this project adheres to the
 
 ## Unreleased
 
+- `aegle find` searches statements by a pattern in Agda source syntax.
 - `aegle lookup` accepts names without a module and shows declarations as written.
 
 ## 0.1.0.0 - YYYY-MM-DD

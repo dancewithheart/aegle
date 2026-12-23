@@ -46,6 +46,7 @@ library
       Aegle.Search.Matching.ModuloIso
       Aegle.Search.Matching.Pruning
       Aegle.Search.Parser
+      Aegle.Search.Pattern
       Aegle.Search.Query
       Aegle.Search.Term
       Data.ImmatureStream

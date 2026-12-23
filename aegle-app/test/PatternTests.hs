@@ -1,0 +1,108 @@
+-- | Tests of search by pattern that need no database.
+module PatternTests (patternTests) where
+
+import Aegle.Cli.Source
+import Aegle.Core.Name
+import Aegle.Core.Term
+import Aegle.Prelude
+import Aegle.Search.Pattern
+import Data.Map.Strict qualified as M
+import Data.Text qualified as T
+import Prettyprinter hiding (parens)
+import Prettyprinter.Render.Text
+import Test.Tasty
+import Test.Tasty.HUnit
+
+patternTests :: [TestTree]
+patternTests =
+  [ testCase "patterns are read with the usual precedence" $ do
+      readAs "x + y * z ≡ y" @?= Right "(x + (y * z)) ≡ y"
+      readAs "x + y + z ≡ y" @?= Right "((x + y) + z) ≡ y"
+      readAs "∀ {x y} → x ≤ y → y ≤ x" @?= Right "(x : _) → (y : _) → x ≤ y → y ≤ x"
+      readAs "⊢ ∣ x ∣ + ∣ y ∣ ≤ z" @?= Right "⊢ ((∣ x ∣) + (∣ y ∣)) ≤ z"
+  , testCase "a constructor called + does not hide addition" $
+      readAs "suc x + y" @?= Right "(suc x) + y"
+  , testCase "commas and names before a colon restrict the search" $
+      readAs "comm : _+_, suc" @?= Right "comm : _+_, suc"
+  , testCase "errors name the unknown words" $ do
+      readAs "frobnicate x ≡ y" @?= Left (UnknownNames ["frobnicate"])
+      readAs "x ≡" @?= Left SyntaxError
+      readAs "A → B → A" @?= Left NoConstant
+  , testCase "implicit arguments are skipped and variables are consistent" $ do
+      let comm = nat "x" (nat "y" (eq (plus (Var 1) (Var 0)) (plus (Var 0) (Var 1))))
+      "x + y ≡ y + x" `matches` comm
+      "x + y ≡ x + y" `misses` comm
+      "(x y : ℕ) → x + y ≡ y + x" `matches` comm
+  , testCase "hypotheses match in any order and may be omitted" $ do
+      let antisym = nat "x" (nat "y" (le (Var 1) (Var 0) --> (le (Var 1) (Var 2) --> eq (Var 3) (Var 2))))
+      "x ≤ y → y ≤ x → x ≡ y" `matches` antisym
+      "y ≤ x → x ≤ y → x ≡ y" `matches` antisym
+      "x ≤ y → x ≡ y" `matches` antisym
+      "x ≤ y → x ≤ y → x ≡ y" `misses` antisym
+      extra "x ≤ y → x ≡ y" antisym @?= Just 1
+      extra "x ≤ y → y ≤ x → x ≡ y" antisym @?= Just 0
+  , testCase "definitions in the statement are unfolded" $ do
+      let statement = con "Commutative" `App` con "Nat" `App` con "_+_"
+      "x + y ≡ y + x" `matches` statement
+      "Commutative _+_" `matches` statement
+  , testCase "an equation may have its sides exchanged" $ do
+      let unit = nat "x" (eq (Var 0) (plus (con "zero") (Var 0)))
+      (.reversed) <$> rank "0 + x ≡ x" unit @?= Just True
+      (.reversed) <$> rank "x ≡ 0 + x" unit @?= Just False
+  , testCase "negated relations match their definitions" $ do
+      let statement = nat "x" (nat "y" (con "_≱_" `App` Var 1 `App` Var 0))
+      "¬ y ≤ x" `matches` statement
+      "⊢ ¬ y ≤ y" `misses` statement
+      "⊢ ¬ y ≤ x" `misses` nat "x" (nat "y" (le (Var 0) (Var 1)))
+      "⊢ x ≱ y" `matches` (nat "x" (nat "y" (le (Var 0) (Var 1) --> con "⊥")))
+  , testCase "a relation in the pattern is unfolded" $
+      "⊢ x < y" `matches` nat "x" (nat "y" (le (con "suc" `App` Var 1) (Var 0)))
+  , testCase "bound variables of λs do not capture" $ do
+      let statement = nat "x" (con "map" `App` Lam "z" (plus (Var 0) (Var 1)))
+      "map (λ a → a + x)" `matches` statement
+      "map (λ a → x + a)" `matches` nat "x" (con "map" `App` Lam "z" (plus (Var 1) (Var 0)))
+      "map (λ a → a + a)" `misses` statement
+  , testCase "a declaration is shown with the modules around it" $ do
+      let source =
+            T.unlines
+              [ "module M {a} (A : Set a) where",
+                "module Inner (x : A)",
+                "             (y : A) where",
+                "  other : A",
+                "  f : ∀ {z} →",
+                "      A",
+                "  f = x"
+              ]
+          position = T.length (fst (T.breakOn "f : ∀" source)) + 1
+      declarationAt "M" "f" position source
+        @?= Just
+          Source
+            { modules = ["module M {a} (A : Set a) where", "module Inner (x : A) (y : A) where"],
+              declaration = "f : ∀ {z} →\n    A"
+            }
+      declarationAt "M" "g" position source @?= Nothing
+  ]
+  where
+    readAs query = renderStrict . layoutPretty (LayoutOptions Unbounded) . pretty <$> parsePatterns definitions names query
+    rank query statement = do
+      q <- either (const Nothing) Just (parsePatterns definitions names query)
+      matchQuery definitions q statement <|> matchQuery definitions (unfoldQuery q) statement
+    extra query statement = (.extraHypotheses) <$> rank query statement
+    matches query statement = assertBool (T.unpack query) (isJust (rank query statement))
+    misses query statement = assertBool (T.unpack query) (isNothing (rank query statement))
+
+    constants' = ["_≡_", "_≤_", "_<_", "_≱_", "_+_", "_*_", "_∣_", "∣_∣", "¬_", "⊥", "+", "suc", "zero", "map", "Commutative"] :: [T.Text]
+    names = KnownName "ℕ" "Demo" (q "Nat") : [KnownName x "Demo" (q x) | x <- constants']
+    q x = QName "demo" "Demo" (Name x)
+    con = Opaque . q
+    a --> b = Pi "_" a b
+    nat x = Pi x (con "Nat")
+    eq a b = con "_≡_" `App` con "Nat" `App` a `App` b
+    le a b = con "_≤_" `App` a `App` b
+    plus a b = con "_+_" `App` a `App` b
+    definitions =
+      M.fromList
+        [ (q "Commutative", Lam "A" (Lam "f" (Pi "x" (Var 1) (Pi "y" (Var 2) (con "_≡_" `App` Var 3 `App` (Var 2 `App` Var 1 `App` Var 0) `App` (Var 2 `App` Var 0 `App` Var 1)))))),
+          (q "_<_", Lam "x" (Lam "y" (le (con "suc" `App` Var 1) (Var 0)))),
+          (q "_≱_", Lam "x" (Lam "y" (le (Var 0) (Var 1) --> con "⊥")))
+        ]
