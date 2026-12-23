@@ -10,5 +10,7 @@ and this project adheres to the
 
 - `aegle find` searches statements by a pattern in Agda source syntax.
 - `aegle lookup` accepts names without a module and shows declarations as written.
+- `aegle search` writes candidate timings to `~/.local/state/aegle/search` instead of
+  `.aegle-log` in the current directory.
 
 ## 0.1.0.0 - YYYY-MM-DD

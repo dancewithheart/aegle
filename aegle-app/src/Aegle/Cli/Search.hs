@@ -275,9 +275,9 @@ kindName = \case
 
 writeCandTimes :: T.Text -> [CandTime] -> IO ()
 writeCandTimes query candTimes = do
-  cwd <- getCurrentDirectory
-  let logDir = cwd </> ".aegle-log" </> "search"
-      logFile = logDir </> "candidate-times.log"
+  -- Not in the current directory: searches run from any checkout.
+  logDir <- getXdgDirectory XdgState ("aegle" </> "search")
+  let logFile = logDir </> "candidate-times.log"
   createDirectoryIfMissing True logDir
   let doc =
         vsep
