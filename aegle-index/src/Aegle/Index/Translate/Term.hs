@@ -56,35 +56,92 @@ translateNode ty v = do
               nest 2 $ prettyTCM t
             ]
 
-  reduceProjectionLike v >>= \case
-    Sort _ -> pure TS.U
-    Pi a b ->
-      ifM
-        (isErasable a.unDom)
-        do underAbstraction a b translateType
-        do
-          a' <- translateType a.unDom
-          let name = if isBinderUsed b then realName b.absName else "_"
-          addContextAndRenaming (name, a)
-            $ TS.Pi (fromString name) a'
-            <$> translateType (absBody b)
-    Var i es -> do
-      ty <- typeOfBV i
-      translateSpined (translateVar i ty) (Var i) ty es
-    Def f es -> maybeUnfoldCopy f es (translateTerm ty) \f es -> do
-      def <- getConstInfo f
-      let ty = def.defType
-          f' = def.defName
-      translateSpined (translateDef f' ty) (Def f') ty es
-    Con ch ci es -> do
-      Just ((_, _, pars), ty) <- getConType ch ty
-      translateSpined (translateCon ch ci ty pars) (Con ch ci) ty es
-    Lam info b -> translateLam ty (lamArgInfo info) b
-    Lit x -> translateLit x
-    v@MetaV {} -> bad "unsolved metavariable" v
-    v@DontCare {} -> bad "irrelevant term" v
-    v@Dummy {} -> bad "dummy term" v
-    Level {} -> __IMPOSSIBLE__
+      reduced = \case
+        Sort _ -> pure TS.U
+        Pi a b ->
+          ifM
+            (isErasable a.unDom)
+            do underAbstraction a b translateType
+            do
+              a' <- translateType a.unDom
+              let name = if isBinderUsed b then realName b.absName else "_"
+              addContextAndRenaming (name, a)
+                $ TS.Pi (fromString name) a'
+                <$> translateType (absBody b)
+        Var i es -> do
+          ty <- typeOfBV i
+          translateSpined (translateVar i ty) (Var i) ty es
+        Def f es -> maybeUnfoldCopy f es (translateTerm ty) \f es -> do
+          def <- getConstInfo f
+          let ty = def.defType
+              f' = def.defName
+          translateSpined (translateDef f' ty) (Def f') ty es
+        Con ch ci es -> do
+          Just ((_, _, pars), ty) <- getConType ch ty
+          translateSpined (translateCon ch ci ty pars) (Con ch ci) ty es
+        Lam info b -> translateLam ty (lamArgInfo info) b
+        Lit x -> translateLit x
+        v@MetaV {} -> bad "unsolved metavariable" v
+        v@DontCare {} -> bad "irrelevant term" v
+        v@Dummy {} -> bad "dummy term" v
+        Level {} -> __IMPOSSIBLE__
+
+  projView v >>= \case
+    ProjectionView f a es ->
+      maybeUnfoldCopy f (Apply a : es) (translateTerm ty) \f es ->
+        droppedParameters f es >>= \case
+          Just pars -> do
+            def <- getConstInfo f
+            let f' = def.defName
+                -- the head applied to some of the arguments, as Agda stores it
+                head' = Def f' . drop (length pars)
+            translateSpined (translateDef f' def.defType) head' def.defType (map Apply pars <> es)
+          Nothing -> reduced =<< reduceProjectionLike v
+    _ -> reduced v
+
+-- | Agda calls a function projection-like if its first arguments are the
+-- parameters of the type of the next one, as in a module over a ring:
+-- @{c ℓ} (R : CommutativeRing c ℓ)@. Applications omit these arguments. Recover
+-- them from the type of the next argument, so that the function need not be
+-- unfolded. The result is 'Nothing' for projections and if the type is unknown.
+droppedParameters :: QName -> Elims -> Transl (Maybe [Arg Term])
+droppedParameters f = \case
+  Apply a : _ ->
+    isProjection f >>= \case
+      Just Projection {projProper = Nothing, projIndex = n}
+        | n <= 1 -> pure (Just [])
+        | otherwise ->
+            neutralType (unArg a) >>= traverse reduce >>= \case
+              Just (unEl -> Def d es)
+                | Just args <- allApplyElims es,
+                  length args >= n - 1 ->
+                    ifM (eligibleForProjectionLike d) (pure (Just (take (n - 1) args))) (pure Nothing)
+              _ -> pure Nothing
+      _ -> pure Nothing
+  _ -> pure Nothing
+
+-- | The type of a variable or a definition applied to arguments.
+neutralType :: Term -> Transl (Maybe Type)
+neutralType = \case
+  Var i es -> do
+    ty <- typeOfBV i
+    Just <$> go (Var i) ty es
+  Def f es -> do
+    ty <- (.defType) <$> getConstInfo f
+    isProjection f >>= \case
+      Just p | p.projIndex > 0 -> droppedParameters f es >>= traverse \pars -> go (Def f . drop (length pars)) ty (map Apply pars <> es)
+      _ -> Just <$> go (Def f) ty es
+  _ -> pure Nothing
+  where
+    go tm ty = \case
+      [] -> pure ty
+      e@(Proj o q) : es -> do
+        ty' <- shouldBeProjectible (tm []) ty o q
+        go (tm . (e :)) ty' es
+      e@(Apply (unArg -> x)) : es -> do
+        (_, b) <- mustBePi ty
+        go (tm . (e :)) (absApp b x) es
+      IApply {} : _ -> aegleError "cannot compile interval application"
 
 translateVar :: Int -> Type -> [Term] -> Transl TS.Term
 translateVar i ty args = do

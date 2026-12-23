@@ -15,6 +15,8 @@ and this project adheres to the
 - `aegle outline` lists the declarations of a module or file with their signatures.
 - Copies that a module exposes under new names, such as `Data.Nat.Properties.⊔-comm`,
   are indexed under these names. Existing indexes must be rebuilt to contain them.
+- Statements keep the names of functions such as `Tensor.Legwise.kron`, defined in a
+  module over a record. Before, such functions were replaced by their definitions.
 - `aegle search` writes candidate timings to `~/.local/state/aegle/search` instead of
   `.aegle-log` in the current directory.
 

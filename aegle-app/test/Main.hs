@@ -250,6 +250,16 @@ resumeTests url =
         original @?= own "Renaming.Law" "same"
         exported <- moduleExports conn "Renaming"
         sort exported @?= ["One", "left", "one", "right"]
+  , testCase "functions whose parameters Agda drops keep their names" $ withFixtures \dir -> do
+      _ <- runIndex url Fresh [renaming dir]
+      withConnection url \conn -> do
+        items <- lookupItems conn "unfolded" Nothing 5
+        let signatures = map (.signature) items
+            count x = map (T.count x . T.pack . show) signatures
+        -- three products and one square; before, only `mul` was left
+        count "prod" @?= [3]
+        count "square" @?= [1]
+        count "mul" @?= [0]
   , testCase "find filters by names in the database and matches the statements" $ withFixtures \dir -> do
       _ <- runIndex url Fresh [resume dir, alias dir]
       withConnection url \conn -> do
@@ -387,6 +397,6 @@ withFixtures act = do
     fixtures =
       [ ("resume", ["Base", "Dependent", "Independent"]),
         ("alias", ["Alias"]),
-        ("renaming", ["Renaming"]),
+        ("renaming", ["Parameters", "Renaming"]),
         ("reexport", ["Reexport"])
       ]

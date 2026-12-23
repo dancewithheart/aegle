@@ -25,6 +25,7 @@ data-files:
     test/fixtures/resume/resume.agda-lib
     test/fixtures/alias/src/Alias.agda
     test/fixtures/reexport/src/Reexport.agda
+    test/fixtures/renaming/src/Parameters.agda
     test/fixtures/renaming/src/Renaming.agda
     test/fixtures/resume/src/Base.agda
     test/fixtures/resume/src/Dependent.agda
