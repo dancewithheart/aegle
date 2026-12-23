@@ -5,6 +5,7 @@ import Aegle.Cli.Search
 import Aegle.Cli.Source
 import Aegle.Core.Term (Unqualified (..))
 import Aegle.Database.Backend
+import Aegle.Core.Name (ModuleName (..), QName (..))
 import Aegle.Database.Backend.PostgreSQL
 import Aegle.Prelude hiding (find, (.=))
 import Aegle.Search.Pattern
@@ -60,7 +61,8 @@ find Command {..} = do
     render :: Doc ann -> T.Text
     render = renderStrict . layoutPretty (LayoutOptions Unbounded)
 
--- | The matching declarations, best first.
+-- | The matching declarations, best first. Those from modules of examples, named
+-- @…Example@, come last.
 findItems :: Connection -> Maybe T.Text -> T.Text -> IO (Either PatternError (Query, [(Rank, LibraryItem)]))
 findItems conn library query = do
   names <- namesWithParts conn (queryWords query)
@@ -72,4 +74,6 @@ findItems conn library query = do
           let new = [(rank, item) | item <- items, Just rank <- [rankOf item]]
           pure $! foldl' (flip (:)) found new
     matches <- foldStatements conn library parsed.names (NE.nub (requiredNames parsed NE.:| [requiredNames unfolded])) step []
-    pure (parsed, sortOn (\(rank, item) -> (rank, item.canonicalName)) matches)
+    pure (parsed, sortOn (\(rank, item) -> (inExample item.canonicalName, rank, item.canonicalName)) matches)
+  where
+    inExample q = "Example" `T.isInfixOf` coerce q.moduleName
