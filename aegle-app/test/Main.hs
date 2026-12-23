@@ -26,6 +26,7 @@ import Hasql.Encoders qualified as Encoders
 import Hasql.Session qualified as Session
 import Hasql.Statement (Statement (..))
 import Paths_aegle_app (getDataFileName)
+import ImportTests
 import PatternTests
 import System.Directory
 import System.Environment
@@ -41,7 +42,7 @@ main = do
   setEnv "AGDA_DIR" agdaDir
   url <- lookupEnv "AEGLE_TEST_DATABASE_URL"
   defaultMain $ testGroup "Aegle index" $
-    outputTests <> patternTests <> settingsTests <> maybe [] (resumeTests . T.pack) url
+    outputTests <> patternTests <> importTests <> settingsTests <> maybe [] (resumeTests . T.pack) url
 
 outputTests :: [TestTree]
 outputTests =
@@ -234,6 +235,21 @@ resumeTests url =
         other @?= []
         unqualified <- names "const" Nothing
         unqualified @?= direct
+  , testCase "copies exposed under new names are found by these names" $ withFixtures \dir -> do
+      _ <- runIndex url Fresh [renaming dir]
+      withConnection url \conn -> do
+        let names q = map (.canonicalName) <$> lookupItems conn q Nothing 5
+            own m x = [QName "renaming" m x]
+        left <- names "left"
+        left @?= own "Renaming" "left"
+        right <- names "right"
+        right @?= own "Renaming" "right"
+        dual <- names "dual"
+        dual @?= own "Renaming.Dual" "dual"
+        original <- names "same"
+        original @?= own "Renaming.Law" "same"
+        exported <- moduleExports conn "Renaming"
+        sort exported @?= ["One", "left", "one", "right"]
   , testCase "find filters by names in the database and matches the statements" $ withFixtures \dir -> do
       _ <- runIndex url Fresh [resume dir, alias dir]
       withConnection url \conn -> do
@@ -345,10 +361,11 @@ withConnection url =
     (Connection.acquire [Setting.connection (ConnSetting.string url)] >>= either (fail . show) pure)
     Connection.release
 
-resume, alias, reexport :: FilePath -> Index.LibraryConfig
+resume, alias, reexport, renaming :: FilePath -> Index.LibraryConfig
 resume dir = Index.LibraryConfig (Index.AllExcept mempty) (dir </> "resume")
 alias dir = Index.LibraryConfig Index.None (dir </> "alias")
 reexport dir = Index.LibraryConfig (Index.AllExcept mempty) (dir </> "reexport")
+renaming dir = Index.LibraryConfig (Index.AllExcept mempty) (dir </> "renaming")
 
 -- | Copy the fixtures to a fresh directory, so that tests can modify them, and
 -- register them so that one can depend on another.
@@ -370,5 +387,6 @@ withFixtures act = do
     fixtures =
       [ ("resume", ["Base", "Dependent", "Independent"]),
         ("alias", ["Alias"]),
+        ("renaming", ["Renaming"]),
         ("reexport", ["Reexport"])
       ]

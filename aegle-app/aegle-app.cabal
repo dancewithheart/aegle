@@ -21,9 +21,11 @@ data-files:
     static/script.js
     test/fixtures/alias/alias.agda-lib
     test/fixtures/reexport/reexport.agda-lib
+    test/fixtures/renaming/renaming.agda-lib
     test/fixtures/resume/resume.agda-lib
     test/fixtures/alias/src/Alias.agda
     test/fixtures/reexport/src/Reexport.agda
+    test/fixtures/renaming/src/Renaming.agda
     test/fixtures/resume/src/Base.agda
     test/fixtures/resume/src/Dependent.agda
     test/fixtures/resume/src/Independent.agda
@@ -53,9 +55,11 @@ library
       Aegle.Cli.Export
       Aegle.Cli.Find
       Aegle.Cli.Heartbeat
+      Aegle.Cli.Import
       Aegle.Cli.Index
       Aegle.Cli.Interactive
       Aegle.Cli.LogFiles
+      Aegle.Cli.Outline
       Aegle.Cli.Search
       Aegle.Cli.Serve
       Aegle.Cli.Source
@@ -175,6 +179,7 @@ test-suite aegle-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      ImportTests
       PatternTests
       Paths_aegle_app
   autogen-modules:

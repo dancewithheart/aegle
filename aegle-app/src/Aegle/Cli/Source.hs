@@ -3,8 +3,12 @@
 -- stores neither.
 module Aegle.Cli.Source
   ( Source (..),
+    SourceReader,
     sourceReader,
     declarationAt,
+    libraryRoots,
+    readText,
+    indentation,
   )
 where
 
@@ -29,9 +33,11 @@ data Source = Source
   }
   deriving stock (Eq, Show)
 
+type SourceReader = LibraryItem -> IO (Maybe Source)
+
 -- | Find sources through the @libraries@ file of @AGDA_DIR@. The result is
 -- 'Nothing' if the file is missing or has changed since it was indexed.
-sourceReader :: IO (LibraryItem -> IO (Maybe Source))
+sourceReader :: IO SourceReader
 sourceReader = do
   roots <- libraryRoots
   cache <- newIORef M.empty
@@ -59,6 +65,10 @@ readText path =
   try @IOException (BS.readFile path) <&> \case
     Left _ -> Nothing
     Right bytes -> either (const Nothing) Just (T.decodeUtf8' bytes)
+
+-- | The number of leading spaces.
+indentation :: T.Text -> Int
+indentation = T.length . T.takeWhile (== ' ')
 
 -- | The include directories of each registered library.
 libraryRoots :: IO (M.Map T.Text [FilePath])
@@ -105,7 +115,7 @@ declarationAt topLevel name position contents = do
         declaration = dedent column (firstLine : take 40 continuation)
       }
   where
-    indent = T.length . T.takeWhile (== ' ')
+    indent = indentation
     dedent n = T.intercalate "\n" . map (T.stripEnd . T.drop n)
 
     -- the module headers above, each less indented than the one before

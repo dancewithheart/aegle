@@ -4,6 +4,7 @@ module Aegle.Index.Translate.Scope
   )
 where
 
+import Aegle.Core.Name qualified as TS
 import Aegle.Database.Backend qualified as TS
 import Aegle.Index.Translate
 import Aegle.Index.Translate.Definition
@@ -16,6 +17,7 @@ import Agda.Syntax.Scope.Base
 import Data.List.NonEmpty qualified as NE
 import Data.Map qualified as M
 import Data.Set qualified as S
+import Data.Text qualified as T
 import Agda.Utils.Monad (ifNotM)
 
 --------------------------------------------------------------------------------
@@ -23,20 +25,48 @@ import Agda.Utils.Monad (ifNotM)
 translateScope :: ScopeInfo -> Transl TS.LibraryFragment
 translateScope scopeInfo = do
   let pubNames = collectPublicNames scopeInfo
-  definitions <- forMaybe (S.toList pubNames) \aname -> definitionStep aname do
-    def <- getConstInfo aname
-    translateDefinition def
   libName <- translateLibName <$> lookupModuleOrigin scopeInfo._scopeCurrent
+  let exposed = collectExposedNames libName scopeInfo
+  named <- forMaybe (S.toList pubNames) \aname -> definitionStep aname do
+    def <- getConstInfo aname
+    fmap (nameAsExposed def.defCopy (M.findWithDefault [] aname exposed)) <$> translateDefinition def
   reexports <- forMaybe (collectReexportNames scopeInfo) \(cname, aname) -> definitionStep aname do
     def <- getConstInfo aname
     ifNotM (isIndexableDefinition def) (pure Nothing) do
         exportAs <- translateConcreteQName libName cname
         canonicalName <- translateQName aname
         pure $ Just (TS.Export {..})
-  let exports =
-        fmap (\def -> TS.Export {canonicalName = def.name, exportAs = def.name}) definitions
+  let definitions = map fst named
+      exports =
+        [TS.Export {canonicalName = def.name, exportAs} | (def, others) <- named, exportAs <- def.name : others]
           ++ reexports
   pure $! TS.LibraryFragment {..}
+
+-- | The public names of a definition besides its own. A module application gives
+-- its copies the names of the originals, even to two copies of one original. The
+-- file may expose them only under new names, by @open M public renaming (…)@. Such
+-- a copy gets its shortest public name.
+nameAsExposed :: Bool -> [TS.QName] -> TS.Definition -> (TS.Definition, [TS.QName])
+nameAsExposed isCopy public def = (TS.Definition {name, ..}, filter (/= name) public)
+  where
+    TS.Definition {name = original, ..} = def
+    name
+      | isCopy, original `notElem` public, x : _ <- public = x
+      | otherwise = original
+
+-- | The names under which the modules of a file expose each definition, shortest
+-- module first.
+collectExposedNames :: TS.LibName -> ScopeInfo -> M.Map QName [TS.QName]
+collectExposedNames libName scopeInfo =
+  sortOn (\x -> (T.length (coerce x.moduleName), x)) . nubOrd
+    <$> M.fromListWith
+      (<>)
+      [ (aname.anameName, [TS.QName libName (translateModuleName m) (translateName x)])
+      | (m, scope) <- M.toList (publicModules scopeInfo),
+        (x, anames) <- M.toList (namesInScope @AbstractName [PublicNS] scope),
+        aname <- NE.toList anames,
+        isNameOfTypedThing aname
+      ]
 
 isNameOfTypedThing :: AbstractName -> Bool
 isNameOfTypedThing aname = aname.anameKind /= PatternSynName

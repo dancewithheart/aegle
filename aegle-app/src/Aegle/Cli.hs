@@ -4,8 +4,10 @@ module Aegle.Cli (main) where
 
 import Aegle.Cli.Export qualified as Export
 import Aegle.Cli.Find qualified as Find
+import Aegle.Cli.Import qualified as Import
 import Aegle.Cli.Index qualified as Index
 import Aegle.Cli.Interactive qualified as Interactive
+import Aegle.Cli.Outline qualified as Outline
 import Aegle.Cli.Search qualified as Search
 import Aegle.Cli.Serve qualified as Serve
 import Aegle.Prelude hiding (reader)
@@ -27,6 +29,8 @@ data Command
   | Search Search.Command
   | Find Search.Command
   | Lookup Search.Lookup
+  | Import Import.Command
+  | Outline Outline.Command
   | Deps Search.Lookup
   | Uses Search.Lookup
   | Interactive Interactive.Command
@@ -43,6 +47,8 @@ instance HasParser Command where
         search,
         find,
         lookupCommand,
+        importCommand,
+        outline,
         command "deps" "List the constants that the statement of a declaration mentions" (Deps <$> nameQuery),
         command "uses" "List the declarations whose statement mentions a constant" (Uses <$> nameQuery),
         interactive,
@@ -94,6 +100,17 @@ instance HasParser Command where
         pure $ Find Search.Command {..}
 
       lookupCommand = command "lookup" "Look up a declaration or re-export by its name, qualified or not" (Lookup <$> nameQuery)
+
+      importCommand = command "import" "Suggest the import for names that are not in scope; without a NAME, read Agda's messages from the standard input" do
+        connSetting <- connectionSetting
+        names <- many $ argSetting "NAME" "For example: cong₂, ∷, Q.nonNegative" str
+        file <- optional $ setting [option, long "file", reader str, metavar "FILE", help "The Agda file that needs the names"]
+        pure $ Import Import.Command {..}
+
+      outline = command "outline" "List the declarations of a module as written, without a database" do
+        target <- argSetting "MODULE_OR_FILE" "For example: Data.Rational.Properties or src/Foo.agda" str
+        words <- many $ argSetting "WORD" "Show only names that contain one of these words" str
+        pure $ Outline Outline.Command {..}
 
       nameQuery = do
         connSetting <- connectionSetting
@@ -168,6 +185,8 @@ main = do
     Search cmd -> Search.search cmd
     Find cmd -> Find.find cmd
     Lookup cmd -> Search.lookupDeclaration cmd
+    Import cmd -> Import.importNames cmd
+    Outline cmd -> Outline.outline cmd
     Deps cmd -> Search.dependencies cmd
     Uses cmd -> Search.uses cmd
     Interactive cmd -> Interactive.interactive cmd

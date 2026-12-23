@@ -23,6 +23,7 @@ module Aegle.Database.Backend.PostgreSQL
     lookupItems,
     statementUsers,
     namesWithParts,
+    moduleExports,
     foldStatements,
     smallDefinitions,
     maxStatementBytes,
@@ -1012,6 +1013,17 @@ namesWithParts conn parts =
         <*> (modulePart <$> Decoders.column (Decoders.nonNullable Decoders.text))
         <*> Decoders.column nonNullQNameDec
     modulePart = T.dropEnd 1 . fst . T.breakOnEnd "."
+
+-- | The names that a module exports.
+moduleExports :: Connection -> T.Text -> IO [T.Text]
+moduleExports conn m =
+  orThrow $ flip run conn $ statement () $ dynamicallyParameterized sql rows False
+  where
+    sql =
+      "SELECT DISTINCT export_as_unqual FROM exports WHERE export_as_qual_ = "
+        <> Snippet.param (m <> ".")
+        <> " || export_as_unqual"
+    rows = Decoders.rowList (Decoders.column (Decoders.nonNullable Decoders.text))
 
 -- | Fold over the declarations whose statement, as written or unfolded, may
 -- mention a name from each group of one of the given alternatives. The caller

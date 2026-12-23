@@ -10,6 +10,11 @@ and this project adheres to the
 
 - `aegle find` searches statements by a pattern in Agda source syntax.
 - `aegle lookup` accepts names without a module and shows declarations as written.
+- `aegle import` suggests imports for names that are not in scope. It can read them
+  from Agda's messages.
+- `aegle outline` lists the declarations of a module or file with their signatures.
+- Copies that a module exposes under new names, such as `Data.Nat.Properties.⊔-comm`,
+  are indexed under these names. Existing indexes must be rebuilt to contain them.
 - `aegle search` writes candidate timings to `~/.local/state/aegle/search` instead of
   `.aegle-log` in the current directory.
 
