@@ -12,6 +12,7 @@ import Data.Text.Lazy.Encoding qualified as TL
 import Aegle.Database.Backend
 import Aegle.Database.Backend.PostgreSQL
 import Aegle.Index qualified as Index
+import AnalogueTests
 import Aegle.Prelude
 import Control.Exception (SomeException, bracket, try)
 import Control.Foldl qualified as Foldl
@@ -42,7 +43,7 @@ main = do
   setEnv "AGDA_DIR" agdaDir
   url <- lookupEnv "AEGLE_TEST_DATABASE_URL"
   defaultMain $ testGroup "Aegle index" $
-    outputTests <> patternTests <> importTests <> settingsTests <> maybe [] (resumeTests . T.pack) url
+    outputTests <> analogueTests <> patternTests <> importTests <> settingsTests <> maybe [] (resumeTests . T.pack) url
 
 outputTests :: [TestTree]
 outputTests =

@@ -316,6 +316,12 @@ aegle outline Data.Nat.Properties ⊔-comm
 aegle outline src/Example.agda
 ```
 
+### Theories developed twice
+
+`aegle analogues MODULE` lists modules that develop the same theory for other operations, for example `Arithmetic.IntegerDwork` for `Polynomial.Dwork`. Without a module it lists the best pairs. It compares rare names, and statements that differ by one renaming of constants.
+
+The renaming also translates the other lemmas of a module. `perhaps also in M` lists those whose translation is not indexed. They are suggestions, and may be false.
+
 ### Serve the web UI
 
 Serve the web UI with the generated HTML:

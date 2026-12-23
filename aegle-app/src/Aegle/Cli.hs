@@ -2,6 +2,7 @@
 
 module Aegle.Cli (main) where
 
+import Aegle.Cli.Analogues qualified as Analogues
 import Aegle.Cli.Export qualified as Export
 import Aegle.Cli.Find qualified as Find
 import Aegle.Cli.Import qualified as Import
@@ -31,6 +32,7 @@ data Command
   | Lookup Search.Lookup
   | Import Import.Command
   | Outline Outline.Command
+  | Analogues Analogues.Command
   | Deps Search.Lookup
   | Uses Search.Lookup
   | Interactive Interactive.Command
@@ -49,6 +51,7 @@ instance HasParser Command where
         lookupCommand,
         importCommand,
         outline,
+        analogues,
         command "deps" "List the constants that the statement of a declaration mentions" (Deps <$> nameQuery),
         command "uses" "List the declarations whose statement mentions a constant" (Uses <$> nameQuery),
         interactive,
@@ -111,6 +114,12 @@ instance HasParser Command where
         target <- argSetting "MODULE_OR_FILE" "For example: Data.Rational.Properties or src/Foo.agda" str
         words <- many $ argSetting "WORD" "Show only names that contain one of these words" str
         pure $ Outline Outline.Command {..}
+
+      analogues = command "analogues" "Find modules that develop the same theory for other operations, and lemmas that one of them may lack" do
+        connSetting <- connectionSetting
+        target <- optional $ argSetting "MODULE" "For example: Algebra.RationalUltrametric; without it, the best pairs of all modules" str
+        output <- outputSettings
+        pure $ Analogues Analogues.Command {..}
 
       nameQuery = do
         connSetting <- connectionSetting
@@ -187,6 +196,7 @@ main = do
     Lookup cmd -> Search.lookupDeclaration cmd
     Import cmd -> Import.importNames cmd
     Outline cmd -> Outline.outline cmd
+    Analogues cmd -> Analogues.analogues cmd
     Deps cmd -> Search.dependencies cmd
     Uses cmd -> Search.uses cmd
     Interactive cmd -> Interactive.interactive cmd

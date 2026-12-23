@@ -101,6 +101,7 @@ library:
     - deriving-aeson
     - directory
     - filepath
+    - flat
     - foldl
     - generic-lens
     - hasql

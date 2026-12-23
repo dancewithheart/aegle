@@ -53,6 +53,7 @@ flag llvm
 library
   exposed-modules:
       Aegle.Cli
+      Aegle.Cli.Analogues
       Aegle.Cli.Export
       Aegle.Cli.Find
       Aegle.Cli.Heartbeat
@@ -106,6 +107,7 @@ library
     , deriving-aeson
     , directory
     , filepath
+    , flat
     , foldl
     , generic-lens
     , hasql
@@ -181,6 +183,7 @@ test-suite aegle-app-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
+      AnalogueTests
       ImportTests
       PatternTests
       Paths_aegle_app
