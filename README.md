@@ -135,20 +135,43 @@ module is processed again when one of these changes:
   re-exports a module of an earlier library under `transparent_defs: auto`
   can change these, so earlier modules are then translated again.
 
-Libraries can be added anywhere in the list, and transparency settings and
-paths can change. The definition timeout, Agda version and index format must
-stay the same. A library can be removed only if it never completed, for
-example to recover from a run that ran out of memory. If Agda loads a
-dependency from outside the configuration, every module is processed again.
-A definition that exceeds the time limit stays opaque or missing until its
-module is processed again.
+Libraries can be added anywhere in the list, and transparency settings, paths
+and timeouts can change. A new Agda version processes every module again; only
+a new index format needs a new index. A library can be removed only if it
+never completed. If Agda loads a dependency from outside the configuration,
+every module is processed again. A definition that exceeds
+`--definition-timeout` stays opaque or missing until its module is processed
+again.
+
+#### Incomplete modules
+
+A module that fails, exceeds `--module-timeout SECONDS` or exhausts the heap
+is recorded and the run continues. Modules are processed after the modules of
+their library that they import, and importers of a failed module are recorded
+as blocked. Data from an earlier run is kept for such modules. Every run tries
+them again, so a module that never finishes costs its timeout each time. Set
+both a module timeout and a heap limit:
+
+```sh
+aegle index CONFIG --module-timeout 600 +RTS -M10G -RTS
+```
+
+`aegle status` lists incomplete modules with the reason.
+
+#### Using existing interfaces
+
+`aegle index --interface-only CONFIG` reads up-to-date `.agdai` files and never
+type-checks, except for the Agda builtins. A module without a current interface
+is recorded as `no-interface`. Interfaces must come from the Agda version that
+Aegle is built with, which `.aegle-log/progress.log` names.
 
 `aegle status` shows, per library, whether it completed and how many modules
 are stored, and whether the final cleanup of the last run was confirmed. Run
 only one indexer per database, and do not edit sources while it runs.
 
 Every module is checked in a fresh Agda state. Decoded interfaces are reused
-while the live heap stays below 3 GiB, or half of the `-M` limit if smaller.
+while the live heap stays below 3 GiB, or a quarter of the `-M` limit if
+smaller. After a heap overflow the module is tried once more without them.
 A file whose declarations are only bare `import`s is not typechecked.
 
 Old indexes without completion records remain searchable. The schema migration
