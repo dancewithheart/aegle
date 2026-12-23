@@ -16,7 +16,9 @@ import Aegle.Index.Translate.TransparentDef
 import Aegle.Index.Utils
 import Aegle.Prelude
 import Agda.Compiler.Backend
+import Agda.Syntax.Internal (ConHead (..), Term (Con, Def, Lam), unAbs)
 import Agda.Syntax.Position
+import Agda.TypeChecking.Reduce (reduceDefCopy)
 import Agda.Utils.Monad hiding (guard, unless)
 
 --------------------------------------------------------------------------------
@@ -62,6 +64,7 @@ translateToAxiom def = do
       (moduleName, position) = bindingSite def.defName
   signature <- translateType def.defType
   originalSignature <- withAllDefsOpaque $ translateType def.defType
+  copyOf <- translateOrigin def
   pure $! constructDefinition Definition' {body = Nothing, ..}
 
 translateFunDef :: Definition -> Transl TS.Definition
@@ -74,7 +77,35 @@ translateFunDef def = do
     (isTransparentDef def.defName)
     do Just <$> translateTransparentDefBody def
     do pure Nothing
+  copyOf <- translateOrigin def
   pure $! constructDefinition Definition' {kind = TS.DKFunction, ..}
+
+-- | The definition that a copy was made from, following copies of copies. Agda
+-- records it in the projection data of a record field, and otherwise in the
+-- clause or constructor that the copy reduces to.
+translateOrigin :: Definition -> Transl (Maybe TS.QName)
+translateOrigin def
+  | def.defCopy = do
+      origin <- follow def.defName
+      if origin == def.defName
+        then pure Nothing
+        else Just <$> translateQName origin
+  | otherwise = pure Nothing
+  where
+    follow x = do
+      info <- getConstInfo x
+      case info.theDef of
+        FunctionDefn FunctionData {_funProjection = Right p}
+          | p.projOrig /= x -> follow p.projOrig
+        _ ->
+          reduceDefCopy x [] >>= \case
+            YesReduction _ t | Just y <- headName t, y /= x -> follow y
+            _ -> pure x
+    headName = \case
+      Lam _ b -> headName (unAbs b)
+      Def y _ -> Just y
+      Con c _ _ -> Just (conName c)
+      _ -> Nothing
 
 bindingSite :: QName -> (TS.ModuleName, Int)
 bindingSite qname = (moduleName, position)
@@ -97,7 +128,8 @@ data Definition' = Definition'
     originalSignature :: TS.Type,
     body :: Maybe TS.Term,
     moduleName :: TS.ModuleName,
-    position :: Int
+    position :: Int,
+    copyOf :: Maybe TS.QName
   }
 
 constructDefinition ::

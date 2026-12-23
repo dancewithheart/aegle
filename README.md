@@ -241,6 +241,12 @@ canonical name and can read completed modules during indexing. Both commands
 accept `--library` for the defining library and `--limit` for the number of
 results. Type search applies these options after matching.
 
+A module application such as `module N = M A` copies the definitions of `M`.
+Type search shows the copies of one definition that have the same type as one
+result and lists the other names under `copies`. Copies at different types stay
+separate. `--limit` counts these groups. Rows indexed by an earlier version have
+no recorded origin and are not grouped until their module is indexed again.
+
 `--json` returns one object with `results` and `truncated`, defaulting to ten
 results. Each entry gives the library, qualified name, kind, Aegle's rendering
 of the original signature, top-level source module and Agda's one-based

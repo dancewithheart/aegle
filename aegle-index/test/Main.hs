@@ -365,6 +365,47 @@ tests = testGroup "Aegle.Index"
                   (Core.App (global "G") (Core.App (global "K") (apply "F" 0)))
                   (Core.Pi "Y" Core.U (Core.App (Core.App (global "J") (apply "F" 1)) (Core.Var 0)))
             ]
+  , testCase "a module copy records the definition it copies" do
+      dir <- (</> "aegle-index-test-origin") <$> getTemporaryDirectory
+      removePathForcibly dir
+      createDirectoryIfMissing True (dir </> "origin" </> "src")
+      writeFile (dir </> "origin" </> "origin.agda-lib") "name: origin\ninclude: src\n"
+      writeFile (dir </> "origin" </> "src" </> "Origin.agda") $
+        unlines
+          [ "module Origin where",
+            "postulate A : Set",
+            "module M (X : Set) where",
+            "  f : X → X",
+            "  f x = x",
+            "  data D : Set where",
+            "    c : X → D",
+            "  record R : Set where",
+            "    field get : X",
+            "module N (Y : Set) = M Y",
+            "module O = N A"
+          ]
+      checked <-
+        Index.validate
+          (Index.Config [Index.LibraryConfig Index.None (dir </> "origin")] Nothing Nothing False mempty)
+          silentLogger
+      fragments <- Index.runChecked checked Index.noStore mempty (\_ -> pure ()) (Foldl.generalize Foldl.list)
+      let qualified q = show q.moduleName <> " " <> show q.name
+          origins =
+            M.fromList
+              [ (qualified d.name, qualified <$> d.copyOf)
+              | d <- concatMap (foldMap (.definitions) . (.content)) fragments,
+                d.name.libName == "origin"
+              ]
+          at m x = qualified (TS.QName "origin" m x)
+      M.lookup (at "Origin.M" "f") origins @?= Just Nothing
+      for_
+        [ (at "Origin.O" "f", at "Origin.M" "f"),
+          (at "Origin.O" "D", at "Origin.M" "D"),
+          (at "Origin.O.D" "c", at "Origin.M.D" "c"),
+          (at "Origin.O" "R", at "Origin.M" "R"),
+          (at "Origin.O.R" "get", at "Origin.M.R" "get")
+        ]
+        \(copy, origin) -> (copy, M.lookup copy origins) @?= (copy, Just (Just origin))
   ]
   where
     incrementally store libs = incrementally' libs store

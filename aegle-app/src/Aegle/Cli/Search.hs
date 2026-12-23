@@ -67,9 +67,9 @@ displayLimit Output {..} = do
 qualified :: QName -> T.Text
 qualified (QName _ (ModuleName m) (Name x)) = m <> "." <> x
 
-itemJSON :: LibraryItem -> JSON.Value
-itemJSON LibraryItem {..} =
-  JSON.object
+itemJSON :: (LibraryItem, [QName]) -> JSON.Value
+itemJSON (LibraryItem {..}, others) =
+  JSON.object $
     [ "library" .= (coerce canonicalName.libName :: T.Text),
       "name" .= qualified canonicalName,
       "kind" .= kindName kind,
@@ -77,9 +77,16 @@ itemJSON LibraryItem {..} =
       "sourceModule" .= (coerce moduleName :: T.Text),
       "position" .= position
     ]
+      <> ["copies" .= map nameJSON others | not (null others)]
+  where
+    nameJSON name =
+      JSON.object ["library" .= (coerce name.libName :: T.Text), "name" .= qualified name]
 
 compactResults :: Int -> [LibraryItem] -> BL.ByteString
-compactResults n rows = JSON.encode $
+compactResults n rows = encodeResults n [(row, []) | row <- rows]
+
+encodeResults :: Int -> [(LibraryItem, [QName])] -> BL.ByteString
+encodeResults n rows = JSON.encode $
   JSON.object ["results" .= map itemJSON items, "truncated" .= not (null rest)]
   where
     (items, rest) = splitAt n rows
@@ -120,24 +127,25 @@ runQuery dbReader timeout query output n onError = do
       let accepted :: Match -> Bool
           accepted m = maybe True (== coerce m.item.canonicalName.libName) output.library
           ranked = sortOn (\m -> (termSize m.solution, m.item.canonicalName, m.item.position)) (filter accepted r.matches)
+          grouped = groupCopies (.item) ranked
       if output.json
-        then BL.putStrLn (compactResults n (map (.item) ranked))
+        then BL.putStrLn (encodeResults n [(m.item, others) | (m, others) <- grouped])
         else do
-          let (shown, rest) = splitAt n ranked
-          putResult r {matches = shown}
+          let (shown, rest) = splitAt n grouped
+          putResult r shown
           unless (null rest) $ hPutStrLn stderr "More matches available"
 
-putResult :: Result -> IO ()
-putResult Result {..} =
+putResult :: Result -> [(Match, [QName])] -> IO ()
+putResult Result {matches = _, ..} shown =
   Prettyprinter.Render.Terminal.putDoc (doc <> line)
   where
-    numMatches = length matches
+    numMatches = length shown
 
     doc =
       vsep
         [ numDoc,
           timeDoc,
-          case matches of
+          case shown of
             [] -> emptyDoc
             _ -> enclose line line matchesDoc
         ]
@@ -155,9 +163,9 @@ putResult Result {..} =
 
     matchesDoc =
       concatWith (surround $ line <> line) do
-        matchDoc <$> matches
+        matchDoc <$> shown
 
-    matchDoc Match {item = LibraryItem {..}, ..} =
+    matchDoc (Match {item = LibraryItem {..}, ..}, others) =
       vsep
         [ annotate (bold <> color Green) do
             "∙" <+> pretty canonicalName.moduleName <> "." <> pretty canonicalName.name <+> colon <+> pretty (Unqualified originalSignature),
@@ -168,7 +176,10 @@ putResult Result {..} =
                 Just $ "◦ kind           :" <+> pretty (kindName kind),
                 case reexportedAs of
                   [] -> Nothing
-                  _ -> Just $ "◦ re-exported as :" <+> hsep (punctuate comma $ reexportedAs <&> \name -> pretty name.libName <+> pretty name.moduleName <> "." <> pretty name.name),
+                  _ -> Just $ "◦ re-exported as :" <+> names reexportedAs,
+                case others of
+                  [] -> Nothing
+                  _ -> Just $ "◦ copies         :" <+> names others,
                 case iso of
                   Refl -> Nothing
                   _ -> Just $ "◦ isomorphism    :" <+> pretty iso,
@@ -177,6 +188,8 @@ putResult Result {..} =
                   _ -> Just $ "◦ solution       :" <+> pretty (Unqualified solution)
               ]
         ]
+
+    names = hsep . punctuate comma . map \name -> pretty name.libName <+> pretty name.moduleName <> "." <> pretty name.name
 
 kindName :: DefKind -> T.Text
 kindName = \case

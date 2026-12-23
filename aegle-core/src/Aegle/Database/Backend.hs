@@ -1,6 +1,7 @@
 module Aegle.Database.Backend
   ( Referent (..),
     LibraryItem (..),
+    groupCopies,
     DefKind (..),
     DbReader (..),
     resolveNames,
@@ -18,6 +19,7 @@ where
 import Aegle.Core.Name
 import Aegle.Core.Term
 import Aegle.Database.Feature
+import Data.Map.Strict qualified as M
 import Aegle.Prelude
 import Control.Foldl qualified as Foldl
 import Data.Text qualified as T
@@ -33,7 +35,9 @@ data Definition = Definition
     feature :: AllFeature QName,
     body :: Maybe Term,
     moduleName :: ModuleName,
-    position :: Int
+    position :: Int,
+    -- | The definition that a module application copied to make this one.
+    copyOf :: Maybe QName
   }
   deriving stock (Show, Generic)
 
@@ -102,10 +106,35 @@ data LibraryItem = LibraryItem
     signature :: Type,
     originalSignature :: Type,
     moduleName :: ModuleName,
-    position :: Int
+    position :: Int,
+    -- | The definition that a module application copied to make this one.
+    copyOf :: Maybe QName
   }
   deriving stock (Show, Generic)
   deriving anyclass (NFData)
+
+-- | Group the results that are copies of one definition at one type: the same
+-- origin, kind and type. Each group is represented by the definition that is
+-- not a copy, if it is among the results, and lists the other names. Copies at
+-- different types stay separate. The groups keep the order of the results.
+groupCopies :: (a -> LibraryItem) -> [a] -> [(a, [QName])]
+groupCopies item results =
+  [ represent group
+  | (_, group) <- sortOn fst (M.elems groups)
+  ]
+  where
+    groups =
+      M.fromListWith
+        (\(i, new) (j, old) -> (min i j, old <> new))
+        [ (key (item r), (i, [r]))
+        | (i, r) <- zip [0 :: Int ..] results
+        ]
+    key LibraryItem {..} = (fromMaybe canonicalName copyOf, kind, originalSignature)
+    represent group =
+      let (originals, copies) = partition (isNothing . (.copyOf) . item) group
+       in case originals <> copies of
+            r : rs -> (r, map ((.canonicalName) . item) rs)
+            [] -> impossible "groupCopies: empty group"
 
 data DbReader m = DbReader
   { resolveNames ::

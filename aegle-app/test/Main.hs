@@ -51,9 +51,22 @@ outputTests =
       let text = render [item, item]
       TL.count "≤-refl" text @?= 1
       assertBool "truncated flag" ("\"truncated\":true" `TL.isInfixOf` text)
+  , testCase "copies at one type are grouped, specialisations are not" $ do
+      let named x origin t =
+            LibraryItem (QName "demo" "Demo" x) DKFunction [] t t "Demo" 1 (QName "demo" "Demo" <$> origin)
+          results =
+            [ named "N.f" (Just "M.f") Core.U,
+              named "other" Nothing Core.U,
+              named "M.f" Nothing Core.U,
+              named "O.f" (Just "M.f") (Core.Pi "_" Core.U Core.U),
+              named "P.f" (Just "M.f") Core.U
+            ]
+          names (x, others) = (x.canonicalName.name, map (.name) others)
+      map names (groupCopies id results)
+        @?= [("M.f", ["N.f", "P.f"]), ("other", []), ("O.f", [])]
   ]
   where
-    item = LibraryItem (QName "demo" "Demo" "≤-refl") DKFunction [] Core.U Core.U "Demo" 17
+    item = LibraryItem (QName "demo" "Demo" "≤-refl") DKFunction [] Core.U Core.U "Demo" 17 Nothing
     render = TL.decodeUtf8 . compactResults 1
 
 settingsTests :: [TestTree]

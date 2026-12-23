@@ -236,8 +236,8 @@ searchUI dbReader timeout = \query -> do
 
     resultHtml :: Search.Result -> Html ()
     resultHtml Search.Result {..} = do
-      let numMatches = length matches
-          sorted = sortOn (termSize . (.solution)) matches
+      let grouped = groupCopies (.item) (sortOn (termSize . (.solution)) matches)
+          numMatches = length grouped
 
       p_ [class_ "meta"] do
         toHtml $ T.show numMatches
@@ -249,7 +249,7 @@ searchUI dbReader timeout = \query -> do
       case matches of
         [] -> p_ "No matches."
         _ -> ul_ [class_ "match-list"] do
-          for_ sorted \Search.Match {item = LibraryItem {..}, ..} -> li_ [class_ "match"] do
+          for_ grouped \(Search.Match {item = LibraryItem {..}, ..}, others) -> li_ [class_ "match"] do
             code_ [class_ "match-heading"] do
               span_ [class_ "def-kind"] do
                 kindHtml kind
@@ -270,6 +270,15 @@ searchUI dbReader timeout = \query -> do
                   strong_ "Re-exported as: "
                   sequence_ $ intersperse ", " do
                     reexportedAs <&> \name ->
+                      code_ do
+                        prettyHtml name.libName
+                        " "
+                        toHtml $ T.show (pretty name.moduleName <> "." <> pretty name.name)
+              unless (null others) $
+                p_ [class_ "detail-row"] do
+                  strong_ "Copies: "
+                  sequence_ $ intersperse ", " do
+                    others <&> \name ->
                       code_ do
                         prettyHtml name.libName
                         " "

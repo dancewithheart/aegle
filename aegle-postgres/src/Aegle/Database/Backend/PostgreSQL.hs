@@ -80,7 +80,8 @@ data DbLibraryItemRow = DbLibraryItemRow
     resultHead :: T.Text,
     resultHeadTop :: Maybe T.Text,
     moduleName :: T.Text,
-    position :: Int32
+    position :: Int32,
+    copyOf :: Maybe T.Text
   }
 
 data DbExportRow = DbExportRow
@@ -528,7 +529,7 @@ recordIndexedModule =
   |]
 
 insertManyDefinitions :: Statement (T.Text, [Definition]) ()
-insertManyDefinitions = lmap (\(key, defs) -> unzip13 key (encodeDefinitions defs)) do
+insertManyDefinitions = lmap (\(key, defs) -> unzip14 key (encodeDefinitions defs)) do
   [resultlessStatement|
     INSERT INTO library_items
       ( canonical_name
@@ -543,8 +544,9 @@ insertManyDefinitions = lmap (\(key, defs) -> unzip13 key (encodeDefinitions def
       , result_head_top
       , module_name
       , position
+      , copy_of
       , source_module )
-    SELECT *, $13 :: text FROM UNNEST
+    SELECT *, $14 :: text FROM UNNEST
       ( $1 :: text[]
       , $2 :: text[] :: kind[]
       , $3 :: bytea[]
@@ -556,11 +558,12 @@ insertManyDefinitions = lmap (\(key, defs) -> unzip13 key (encodeDefinitions def
       , $9 :: text[] :: result_head[]
       , $10 :: text?[]
       , $11 :: text[]
-      , $12 :: int[] )
+      , $12 :: int[]
+      , $13 :: text?[] )
   |]
   where
-    encodeDefinitions = unzip12 . V.map (adapt . encodeDefinition) . V.fromList
-    unzip13 key (a, b, c, d, e, f, g, h, i, j, k, l) = (a, b, c, d, e, f, g, h, i, j, k, l, key)
+    encodeDefinitions = unzip13 . V.map (adapt . encodeDefinition) . V.fromList
+    unzip14 key (a, b, c, d, e, f, g, h, i, j, k, l, m) = (a, b, c, d, e, f, g, h, i, j, k, l, m, key)
     adapt DbLibraryItemRow {..} =
       ( canonicalName,
         kind,
@@ -573,7 +576,8 @@ insertManyDefinitions = lmap (\(key, defs) -> unzip13 key (encodeDefinitions def
         resultHead,
         resultHeadTop,
         moduleName,
-        position
+        position,
+        copyOf
       )
 
 insertManyExports :: Statement (T.Text, [Export]) ()
@@ -616,6 +620,7 @@ encodeDefinition def = DbLibraryItemRow {..}
     resultHeadTop = encodeResultHeadTop def.feature.resultHead
     moduleName = coerce def.moduleName
     position = fromIntegral def.position
+    copyOf = encodeQName <$> def.copyOf
 
 encodeExport :: Export -> DbExportRow
 encodeExport export = DbExportRow {..}
@@ -780,7 +785,8 @@ loadCandidatesNE a names compats =
         i.original_signature,
         COALESCE (e.reexported_as, '{}') :: text[] AS reexported_as,
         i.module_name,
-        i.position
+        i.position,
+        i.copy_of
       FROM library_items i
       LEFT JOIN (
         SELECT
@@ -893,6 +899,7 @@ itemRows = Decoders.rowList do
   reexportedAs <- Decoders.column $ Decoders.nonNullable $ Decoders.listArray nonNullQNameDec
   moduleName <- Decoders.column $ Decoders.nonNullable $ coerce Decoders.text
   position <- Decoders.column $ Decoders.nonNullable $ fromIntegral <$> Decoders.int4
+  copyOf <- Decoders.column $ Decoders.nullable $ Decoders.refine decodeQName Decoders.text
   pure $! LibraryItem {..}
 
 
@@ -905,7 +912,7 @@ lookupItems conn name library limit =
     sql =
       """
       SELECT i.canonical_name, i.kind, i.signature, i.original_signature,
-             ARRAY[]::text[], i.module_name, i.position
+             ARRAY[]::text[], i.module_name, i.position, i.copy_of
       FROM library_items i
       WHERE (split_part(i.canonical_name, ';', 2) =
       """
@@ -951,8 +958,8 @@ pqNameToEither = \case
   Qual m x -> Left (QName' m x)
   Unqual x -> Right x
 
-unzip12 ::
-  V.Vector (a, b, c, d, e, f, g, h, i, j, k, l) ->
+unzip13 ::
+  V.Vector (a, b, c, d, e, f, g, h, i, j, k, l, m) ->
   ( V.Vector a,
     V.Vector b,
     V.Vector c,
@@ -964,20 +971,22 @@ unzip12 ::
     V.Vector i,
     V.Vector j,
     V.Vector k,
-    V.Vector l
+    V.Vector l,
+    V.Vector m
   )
-unzip12 xs =
-  ( V.map (\(a, _, _, _, _, _, _, _, _, _, _, _) -> a) xs,
-    V.map (\(_, b, _, _, _, _, _, _, _, _, _, _) -> b) xs,
-    V.map (\(_, _, c, _, _, _, _, _, _, _, _, _) -> c) xs,
-    V.map (\(_, _, _, d, _, _, _, _, _, _, _, _) -> d) xs,
-    V.map (\(_, _, _, _, e, _, _, _, _, _, _, _) -> e) xs,
-    V.map (\(_, _, _, _, _, f, _, _, _, _, _, _) -> f) xs,
-    V.map (\(_, _, _, _, _, _, g, _, _, _, _, _) -> g) xs,
-    V.map (\(_, _, _, _, _, _, _, h, _, _, _, _) -> h) xs,
-    V.map (\(_, _, _, _, _, _, _, _, i, _, _, _) -> i) xs,
-    V.map (\(_, _, _, _, _, _, _, _, _, j, _, _) -> j) xs,
-    V.map (\(_, _, _, _, _, _, _, _, _, _, k, _) -> k) xs,
-    V.map (\(_, _, _, _, _, _, _, _, _, _, _, l) -> l) xs
+unzip13 xs =
+  ( V.map (\(a, _, _, _, _, _, _, _, _, _, _, _, _) -> a) xs,
+    V.map (\(_, b, _, _, _, _, _, _, _, _, _, _, _) -> b) xs,
+    V.map (\(_, _, c, _, _, _, _, _, _, _, _, _, _) -> c) xs,
+    V.map (\(_, _, _, d, _, _, _, _, _, _, _, _, _) -> d) xs,
+    V.map (\(_, _, _, _, e, _, _, _, _, _, _, _, _) -> e) xs,
+    V.map (\(_, _, _, _, _, f, _, _, _, _, _, _, _) -> f) xs,
+    V.map (\(_, _, _, _, _, _, g, _, _, _, _, _, _) -> g) xs,
+    V.map (\(_, _, _, _, _, _, _, h, _, _, _, _, _) -> h) xs,
+    V.map (\(_, _, _, _, _, _, _, _, i, _, _, _, _) -> i) xs,
+    V.map (\(_, _, _, _, _, _, _, _, _, j, _, _, _) -> j) xs,
+    V.map (\(_, _, _, _, _, _, _, _, _, _, k, _, _) -> k) xs,
+    V.map (\(_, _, _, _, _, _, _, _, _, _, _, l, _) -> l) xs,
+    V.map (\(_, _, _, _, _, _, _, _, _, _, _, _, m) -> m) xs
   )
-{-# INLINE unzip12 #-}
+{-# INLINE unzip13 #-}

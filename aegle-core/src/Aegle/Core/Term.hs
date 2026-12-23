@@ -38,7 +38,7 @@ data Term
   | Pair Term Term -- (t1, t2)
   | Proj1 Term -- t.1
   | Proj2 Term -- t.2
-  deriving stock (Show, Generic)
+  deriving stock (Eq, Ord, Show, Generic)
   deriving anyclass (Flat, NFData)
 
 type Type = Term
