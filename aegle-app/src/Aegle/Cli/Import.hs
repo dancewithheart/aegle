@@ -151,8 +151,13 @@ suggest files counts imports exported x =
       T.null inner || (e.name, e.definition) `S.notMember` outermost
     ]
   where
-    candidates = [e | e <- exported, denotes e.name]
-    denotes n = n == x || T.dropAround (== '_') n == T.dropAround (== '_') x || x `elem` T.splitOn "_" n
+    -- Agda reports the first part of an operator that it does not know: for
+    -- `,` prefer `_,_` to `[_,_]`.
+    candidates = if null leading then partial else leading
+    leading = [e | e <- exported, sameName e.name || take 1 (parts e.name) == [x]]
+    partial = [e | e <- exported, x `elem` parts e.name]
+    sameName n = T.dropAround (== '_') n == T.dropAround (== '_') x
+    parts = filter (not . T.null) . T.splitOn "_"
     outermost = S.fromList [(e.name, e.definition) | e <- candidates, e.path `S.member` files]
     opened = S.fromList [i.imported | i <- imports, i.opened]
     key s = (not (T.null s.inner), Down s.count, s.file `S.notMember` opened, "Example" `T.isInfixOf` s.file, T.count "." s.file, T.length s.file, s.file, s.name)
@@ -161,9 +166,9 @@ suggest files counts imports exported x =
     importable path =
       listToMaybe
         [ (file, T.drop 1 (T.drop (T.length file) path))
-        | parts <- L.tails (reverse (T.splitOn "." path)),
-          not (null parts),
-          let file = T.intercalate "." (reverse parts),
+        | prefix <- L.tails (reverse (T.splitOn "." path)),
+          not (null prefix),
+          let file = T.intercalate "." (reverse prefix),
           file `S.member` files
         ]
 

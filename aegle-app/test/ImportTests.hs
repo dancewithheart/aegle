@@ -46,7 +46,7 @@ importTests =
         )
         @?= [missing "Q.nonNegative" 7]
   , testCase "the usual module comes first and local names are not suggested" $ do
-      let files = S.fromList ["Data.Nat.Base", "Data.Nat", "Data.List.Base", "Data.Vec", "Tensor"]
+      let files = S.fromList ["Data.Nat.Base", "Data.Nat", "Data.List.Base", "Data.Vec", "Data.Sum", "Data.Product", "Tensor"]
           exported = [Exported n m (QName "l" "D" (coerce d)) | (n, m, d) <- table]
           table =
             [ ("suc", "Data.Nat", "suc"),
@@ -54,13 +54,17 @@ importTests =
               ("suc", "Data.Nat.Base.ℕ", "suc"),
               ("_∷_", "Data.Vec", "v"),
               ("_∷_", "Data.List.Base", "l"),
+              ("[_,_]", "Data.Sum", "either"),
+              ("_,_", "Data.Product", "pair"),
               ("kron", "Tensor.Ops", "kron"),
               ("w", "Tensor", "w")
             ]
-          counts = M.fromList [(("suc", "Data.Nat.Base"), 5), (("_∷_", "Data.List.Base"), 3), (("w", "Tensor"), 2)]
+          counts = M.fromList [(("suc", "Data.Nat.Base"), 5), (("_∷_", "Data.List.Base"), 3), (("w", "Tensor"), 2), (("[_,_]", "Data.Sum"), 9)]
           from imports x = [(s.name, s.file, s.inner, s.count) | s <- suggest files counts imports exported x]
       from [] "suc" @?= [("suc", "Data.Nat.Base", "", 5), ("suc", "Data.Nat", "", 0)]
       from [] "∷" @?= [("_∷_", "Data.List.Base", "", 3), ("_∷_", "Data.Vec", "", 0)]
+      from [] "," @?= [("_,_", "Data.Product", "", 0)]
+      from [] "[" @?= [("[_,_]", "Data.Sum", "", 9)]
       from [] "kron" @?= [("kron", "Tensor", "Ops", 0)]
       from [] "w" @?= []
   , testCase "similar names ignore the choice of variables" $ do

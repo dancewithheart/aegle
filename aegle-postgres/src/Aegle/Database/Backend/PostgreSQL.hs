@@ -1007,6 +1007,11 @@ namesWithParts conn parts =
         <> " UNION SELECT substring(canonical_name FROM '[^.]*$'), split_part(canonical_name, ';', 2), coalesce(copy_of, canonical_name)"
         <> " FROM library_items WHERE string_to_array(substring(canonical_name FROM '[^.]*$'), '_') && "
         <> Snippet.param parts
+        -- a constructor is also in the module around its type
+        <> " UNION SELECT substring(canonical_name FROM '[^.]*$'), "
+        <> outsideType
+        <> ", coalesce(copy_of, canonical_name) FROM library_items WHERE kind = 'Constructor' AND string_to_array(substring(canonical_name FROM '[^.]*$'), '_') && "
+        <> Snippet.param parts
     rows = Decoders.rowList do
       (,,)
         <$> Decoders.column (Decoders.nonNullable Decoders.text)
@@ -1022,8 +1027,17 @@ moduleExports conn m =
     sql =
       "SELECT DISTINCT export_as_unqual FROM exports WHERE export_as_qual_ = "
         <> Snippet.param (m <> ".")
-        <> " || export_as_unqual"
+        <> " || export_as_unqual UNION SELECT substring(canonical_name FROM '[^.]*$') FROM library_items WHERE kind = 'Constructor' AND "
+        <> outsideType
+        <> " = "
+        <> Snippet.param (m <> ".")
+        <> " || substring(canonical_name FROM '[^.]*$')"
     rows = Decoders.rowList (Decoders.column (Decoders.nonNullable Decoders.text))
+
+-- | A constructor @M.D.c@ is also exported as @M.c@. The index stores the first
+-- name; this expression computes the second.
+outsideType :: Snippet.Snippet
+outsideType = "regexp_replace(split_part(canonical_name, ';', 2), '[^.]+[.]([^.]+)$', '\\1')"
 
 -- | Fold over the declarations whose statement, as written or unfolded, may
 -- mention a name from each group of one of the given alternatives. The caller

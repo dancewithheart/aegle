@@ -250,6 +250,8 @@ resumeTests url =
         original @?= own "Renaming.Law" "same"
         exported <- moduleExports conn "Renaming"
         sort exported @?= ["One", "left", "one", "right"]
+        constructors <- namesWithParts conn ["one"]
+        sort (nubOrd [path | (_, path, _) <- constructors]) @?= ["Renaming", "Renaming.One"]
   , testCase "functions whose parameters Agda drops keep their names" $ withFixtures \dir -> do
       _ <- runIndex url Fresh [renaming dir]
       withConnection url \conn -> do
