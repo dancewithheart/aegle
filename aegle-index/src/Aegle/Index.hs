@@ -39,7 +39,6 @@ import Agda.Interaction.Library
 import Agda.Interaction.Options
 import Agda.Syntax.Common.Pretty (prettyShow)
 import Agda.Syntax.Concrete qualified as C
-import Agda.Syntax.Position
 import Agda.Utils.FileName
 import Agda.Utils.Hash (Hash, combineHashes, hashText, hashTextFile)
 import Agda.Utils.Impossible (__IMPOSSIBLE__)
@@ -232,8 +231,6 @@ data Run = Run
     files :: M.Map T.Text (Library, ModuleFile),
     -- | The library of every indexed top-level module.
     origins :: M.Map T.Text LibName,
-    -- | 'transparentKey' of the functions met so far; rendering names is slow.
-    memo :: IORef (M.Map QName (Maybe TransparentKey)),
     agda :: AgdaSession
   }
 
@@ -287,7 +284,6 @@ newRun checked store indexedModules reporter = do
   keys <- newIORef mempty
   transparent <- newIORef mempty
   indexed <- newIORef (if checked.reusable then indexedModules else mempty)
-  memo <- newIORef mempty
   agda <- newAgdaSession
   let run =
         Run
@@ -398,7 +394,7 @@ collectModule run lib m = inLibrary run.agda lib do
     -- keep imports already recorded, so that stamps computed from them stay valid
     known <- liftIO $ M.lookup m.moduleName . (.rows) <$> readIORef run.graph
     let (transparentNames, excluded) = decided
-    transparent <- for (S.toList transparentNames) (transparentKey run)
+    let transparent = map (transparentKey run) (S.toList transparentNames)
     liftIO do
       let row collected =
             Row {sourceHash = m.hash, imports = maybe imports (.imports) known, collected}
@@ -439,15 +435,10 @@ saveVisitedImports run = do
                 collected = Nothing
               }
 
-transparentKey :: Run -> QName -> TCM (Maybe TransparentKey)
-transparentKey run q = pure do
+transparentKey :: Run -> QName -> Maybe TransparentKey
+transparentKey run q = do
   (home, _) <- topLevelModuleOf run.files (qnameModule q)
-  pure
-    TransparentKey
-      { home,
-        name = T.pack (prettyShow q),
-        position = maybe 0 (fromIntegral . posPos) (rStart (nameBindingSite (qnameName q)))
-      }
+  pure TransparentKey {home, nameId = T.pack (show (nameId (qnameName q)))}
 
 libraryText :: Library -> T.Text
 libraryText lib = T.pack (prettyShow lib.libName)
@@ -577,19 +568,14 @@ visibleTransparentDefs run = do
   imported <- useTC stImports
   local <- getSignature
   let defs = HM.toList (imported ^. sigDefinitions) ++ HM.toList (local ^. sigDefinitions)
-  S.fromList <$> forMaybe defs \(q, def) -> case def.theDef of
-    FunctionDefn {}
-      | Just (home, _) <- topLevelModuleOf run.files (qnameModule q),
-        Just ks <- M.lookup home transparent -> do
-          memo <- liftIO $ readIORef run.memo
-          key <- case M.lookup q memo of
-            Just key -> pure key
-            Nothing -> do
-              key <- transparentKey run q
-              liftIO $ modifyIORef' run.memo (M.insert q key)
-              pure key
-          pure (q <$ mfilter (`S.member` ks) key)
-    _ -> pure Nothing
+  pure $
+    S.fromList
+      [ q
+      | (q, def) <- defs,
+        FunctionDefn {} <- [def.theDef],
+        Just key <- [transparentKey run q],
+        key `S.member` M.findWithDefault mempty key.home transparent
+      ]
 
 -- | Version of the translation. Increase it whenever a change to Aegle can
 -- change the database content produced for an unchanged module.

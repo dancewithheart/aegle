@@ -31,14 +31,14 @@ import Data.Set qualified as S
 import Data.Text qualified as T
 import Data.Text.Lazy qualified as TL
 
--- | A transparent definition, named independently of Agda's internal
--- identifiers so that it can be stored.
+-- | A transparent definition, identified so that it can be stored.
 data TransparentKey = TransparentKey
   { -- | The top-level module whose interface contains the definition.
     home :: T.Text,
-    name :: T.Text,
-    -- | Offset of the binding site, separating equal names in anonymous modules.
-    position :: Int
+    -- | Agda's @NameId@. Interfaces refer to imported names by it, so it is
+    -- stable while the source is. Rendered names are not unique: copies made
+    -- by module applications can share name and binding site.
+    nameId :: T.Text
   }
   deriving stock (Eq, Ord, Show, Read)
 
