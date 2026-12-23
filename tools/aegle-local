@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Query the local index without any setup, for example
+#   tools/aegle-local find 'x ≤ y → y ≤ x → x ≡ y'
+# generated/active sets DATABASE_URL, INPUTS (the directory written by
+# prepare-local-index) and AEGLE (the installed executable).
+set -euo pipefail
+root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+source "$root/generated/active"
+export DATABASE_URL AGDA_DIR="$INPUTS/agda"
+export aegle_app_datadir="$root/aegle-app" aegle_postgres_datadir="$root/aegle-postgres"
+exec "$AEGLE" "$@" +RTS -A16M -N4 -RTS
