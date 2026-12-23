@@ -29,7 +29,7 @@ data Command = Command
 data Entry = Entry
   { line :: Int,
     column :: Int,
-    -- | Empty for headers without a name of their own.
+    -- | Several for @x y : A@ and for the items of @open M public using (x; y)@.
     names :: [T.Text],
     header :: Bool,
     private :: Bool,
@@ -49,15 +49,23 @@ outline Command {..} = do
       contents <- readText path >>= maybe (die ("Cannot read " <> path)) pure
       hPutStrLn stderr path
       let entries = [e | e <- declarations contents, isFile || not e.private]
-          shown = if null words then entries else select entries
+          shown = if null words then entries else map onlyMatching (select entries)
       for_ shown \e ->
-        T.putStrLn $ T.justifyRight 5 ' ' (T.pack (show e.line)) <> "  " <> T.replicate e.column " " <> (if e.private then "private " else "") <> e.text
+        T.putStrLn $ T.justifyRight 5 ' ' (T.pack (show e.line)) <> "  " <> T.replicate e.column " " <> (if e.private then "private " else "") <> shorten e.text
       when (null shown) $ hPutStrLn stderr "No declaration matches"
   where
+    matches = \x -> any (`T.isInfixOf` x) words
+    shorten t = if T.length t > 400 then T.take 400 t <> " …" else t
+    -- `open M public using (…) renaming (…)` can have a hundred items
+    onlyMatching e = case publicItems e.text of
+      [] -> e
+      items ->
+        let unlisted = T.unwords (takeWhile (`notElem` directives) (T.words e.text))
+         in e {text = unlisted <> " (" <> T.intercalate "; " [item | (x, item) <- items, matches x] <> ")"}
     -- the matching declarations, below the headers that enclose them
     select = concat . snd . mapAccumL step []
     step headers e
-      | any (\w -> any (w `T.isInfixOf`) e.names) words = (if e.header then [] else enclosing, reverse (e : enclosing))
+      | any matches e.names = (if e.header then [] else enclosing, reverse (e : enclosing))
       | otherwise = ([e | e.header] <> enclosing, [])
       where
         enclosing = dropWhile (\h -> h.column >= e.column) headers
@@ -74,7 +82,7 @@ declarations = catMaybes . snd . mapAccumL entry [] . logicalLines
       w : ws
         | w `elem` headerKeywords -> ((column, private) : enclosing, Just Entry {names = take 1 ws, header = True, ..})
         | w == "constructor" -> (enclosing, Just Entry {names = ws, header = False, ..})
-        | w `elem` ["open", "import"], "public" `elem` ws -> (enclosing, Just Entry {names = [], header = False, ..})
+        | w `elem` ["open", "import"], "public" `elem` ws -> (enclosing, Just Entry {names = map fst (publicItems text), header = False, ..})
         | w `notElem` notNames, (names, ":" : _) <- break (== ":") (w : ws), all isName names -> (enclosing, Just Entry {header = False, ..})
       _ -> (enclosing, Nothing)
       where
@@ -82,6 +90,24 @@ declarations = catMaybes . snd . mapAccumL entry [] . logicalLines
         private = any snd enclosing
     notNames = ["open", "import", "infix", "infixl", "infixr", "syntax", "pattern", "variable", "unfolding"]
     isName x = x `notElem` ["=", "|", "..."] && not (T.any (`elem` ("(){}⦃⦄;" :: String)) x)
+
+-- | The names that @open M public using (x) renaming (y to z)@ lists, here @x@
+-- and @z@, each with the item as it is written. Empty for other declarations.
+publicItems :: T.Text -> [(T.Text, T.Text)]
+publicItems text
+  | take 1 (T.words text) `elem` [["open"], ["import"]] =
+      [ (snd (T.breakOnEnd " " item), item)
+        | directive <- ["using", "renaming"],
+          let (_, rest) = T.breakOn (" " <> directive) text,
+          Just list <- [T.stripPrefix "(" (T.stripStart (T.drop (T.length directive + 1) rest))],
+          item' <- T.splitOn ";" (T.takeWhile (/= ')') list),
+          let item = T.unwords (T.words item'),
+          not (T.null item)
+      ]
+  | otherwise = []
+
+directives :: [T.Text]
+directives = ["using", "renaming", "hiding"]
 
 blockKeywords, headerKeywords :: [T.Text]
 blockKeywords = ["private", "abstract", "instance", "mutual", "interleaved", "postulate", "field", "opaque", "macro"]

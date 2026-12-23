@@ -92,7 +92,7 @@ importTests =
               "  constructor mk",
               "  field f : A",
               "        g : A",
-              "open R public using (f)"
+              "open R public using (f) renaming (g to h)"
             ]
         )
         @?= [ entry 2 0 ["Demo"] True False "module Demo {a : Level} where",
@@ -102,6 +102,6 @@ importTests =
               entry 18 2 ["mk"] False False "constructor mk",
               entry 19 8 ["f"] False False "f : A",
               entry 20 8 ["g"] False False "g : A",
-              entry 21 0 [] False False "open R public using (f)"
+              entry 21 0 ["f", "h"] False False "open R public using (f) renaming (g to h)"
             ]
   ]
