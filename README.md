@@ -175,7 +175,7 @@ only one indexer per database, and do not edit sources while it runs.
 
 Every module is checked in a fresh Agda state. Decoded interfaces are reused
 while the live heap stays below 3 GiB, or a quarter of the `-M` limit if
-smaller. After a heap overflow the module is tried once more without them.
+smaller.
 A file whose declarations are only bare `import`s is not typechecked.
 
 Old indexes without completion records remain searchable. The schema migration

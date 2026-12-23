@@ -425,23 +425,23 @@ importOrder run lib = do
 -- | Load or translate one module. Its failure, timeout or heap exhaustion is
 -- returned, so that the run can continue. Database errors are thrown.
 guarded :: Run -> Phase -> IO a -> IO (Either Problem a)
-guarded run phase act = go True
+guarded run phase act =
+  try limited >>= \case
+    Right (Just a) -> pure (Right a)
+    Right Nothing -> problem TimedOut "exceeded the module time limit"
+    Left e
+      | Just (failure :: IndexFailure) <- fromException e ->
+          problem Failed $ maybe "" (<> ": ") failure.definition <> T.take 2000 failure.cause
+      | Just (NeedsTypeChecking name) <- fromException e ->
+          problem NoInterface $ "no up-to-date interface for " <> name
+      | Just HeapOverflow <- fromException e -> do
+          -- Do not try the module again in this process: a second overflow
+          -- has ended the process instead of raising an exception.
+          resetAgdaSession run.agda
+          performMajorGC
+          problem Failed "heap limit exceeded"
+      | otherwise -> throwIO e
   where
-    go retry =
-      try limited >>= \case
-        Right (Just a) -> pure (Right a)
-        Right Nothing -> problem TimedOut "exceeded the module time limit"
-        Left e
-          | Just (failure :: IndexFailure) <- fromException e ->
-              problem Failed $ maybe "" (<> ": ") failure.definition <> T.take 2000 failure.cause
-          | Just (NeedsTypeChecking name) <- fromException e ->
-              problem NoInterface $ "no up-to-date interface for " <> name
-          | Just HeapOverflow <- fromException e -> do
-              resetAgdaSession run.agda
-              performMajorGC
-              -- the cached interfaces may have filled the heap
-              if retry then go False else problem Failed "heap limit exceeded"
-          | otherwise -> throwIO e
     limited = case run.checked.moduleTimeout of
       Nothing -> Just <$> act
       Just secs -> timeout (round (secs * 1e6)) act
