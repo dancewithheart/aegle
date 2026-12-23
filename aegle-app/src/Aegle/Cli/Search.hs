@@ -5,12 +5,20 @@ module Aegle.Cli.Search
     dependencies,
     uses,
     compactResults,
+    displayLimit,
+    itemJSON,
+    sourceJSON,
+    qualified,
+    location,
+    sourceDoc,
+    withConnect,
     Output (..),
     Lookup (..),
     Command (..),
   )
 where
 
+import Aegle.Cli.Source
 import Aegle.Core.Isomorphism
 import Aegle.Core.Name
 import Aegle.Core.Term (Unqualified (..), constants)
@@ -19,6 +27,7 @@ import Aegle.Database.Backend.PostgreSQL
 import Aegle.Prelude hiding ((.=))
 import Data.Aeson ((.=))
 import Data.Aeson qualified as JSON
+import Data.Aeson.Types qualified as JSON (Pair)
 import Data.ByteString.Lazy.Char8 qualified as BL
 import Data.Set qualified as S
 import Aegle.Search as Search
@@ -70,9 +79,8 @@ displayLimit Output {..} = do
 qualified :: QName -> T.Text
 qualified (QName _ (ModuleName m) (Name x)) = m <> "." <> x
 
-itemJSON :: (LibraryItem, [QName]) -> JSON.Value
-itemJSON (LibraryItem {..}, others) =
-  JSON.object $
+itemJSON :: LibraryItem -> [QName] -> [JSON.Pair]
+itemJSON LibraryItem {..} others =
     [ "library" .= (coerce canonicalName.libName :: T.Text),
       "name" .= qualified canonicalName,
       "kind" .= kindName kind,
@@ -82,29 +90,46 @@ itemJSON (LibraryItem {..}, others) =
     ]
       <> ["copies" .= map nameJSON others | not (null others)]
 
-compactResults :: Int -> [LibraryItem] -> BL.ByteString
-compactResults n rows = encodeResults n [(row, []) | row <- rows]
+-- | The declaration as written, if its source is available.
+sourceJSON :: Maybe Source -> [JSON.Pair]
+sourceJSON = foldMap \Source {..} ->
+  ["source" .= declaration] <> ["modules" .= modules | not (null modules)]
 
-encodeResults :: Int -> [(LibraryItem, [QName])] -> BL.ByteString
+compactResults :: Int -> [LibraryItem] -> BL.ByteString
+compactResults n rows = encodeResults n [(row, [], Nothing) | row <- rows]
+
+encodeResults :: Int -> [(LibraryItem, [QName], Maybe Source)] -> BL.ByteString
 encodeResults n rows = JSON.encode $
-  JSON.object ["results" .= map itemJSON items, "truncated" .= not (null rest)]
+  JSON.object
+    [ "results" .= [JSON.object (itemJSON item others <> sourceJSON source) | (item, others, source) <- items],
+      "truncated" .= not (null rest)
+    ]
   where
     (items, rest) = splitAt n rows
 
 lookupDeclaration :: Lookup -> IO ()
 lookupDeclaration Lookup {..} = do
   n <- displayLimit output
-  when (any T.null (T.splitOn "." qualifiedName) || not (T.any (== '.') qualifiedName)) $
-    die "Expected a qualified declaration such as Data.Nat.Properties.+-comm"
+  when (any T.null (T.splitOn "." qualifiedName)) $
+    die "Expected a name such as +-comm or Data.Nat.Properties.+-comm"
   rows <- withConnect connSetting $ \conn -> lookupItems conn qualifiedName output.library (n + 1)
-  if output.json then BL.putStrLn (compactResults n rows) else do
-    let (items, rest) = splitAt n rows
+  readSource <- sourceReader
+  let (items, rest) = splitAt n rows
+  sources <- for items readSource
+  if output.json then BL.putStrLn (encodeResults n (zip3 items (repeat []) sources <> [(item, [], Nothing) | item <- rest])) else do
     when (null items) $ hPutStrLn stderr "No matching declaration"
-    for_ items \LibraryItem {..} ->
+    for_ (zip items sources) \(item@LibraryItem {..}, source) ->
       Prettyprinter.Render.Terminal.putDoc $
-        pretty (qualified canonicalName) <+> colon <+> pretty (Unqualified originalSignature)
-          <> line <> indent 2 (pretty canonicalName.libName <+> pretty moduleName <> "#" <> pretty position) <> line
+        case source of
+          Nothing -> pretty (qualified canonicalName) <+> colon <+> pretty (Unqualified originalSignature) <> line <> location item
+          Just s -> pretty (qualified canonicalName) <> line <> location item <> sourceDoc s
     unless (null rest) $ hPutStrLn stderr "More matches available"
+
+location :: LibraryItem -> Doc ann
+location LibraryItem {..} = indent 2 (pretty canonicalName.libName <+> pretty moduleName <> "#" <> pretty position) <> line
+
+sourceDoc :: Source -> Doc ann
+sourceDoc Source {..} = indent 2 (vsep (pretty <$> modules <> T.lines declaration)) <> line
 
 nameJSON :: QName -> JSON.Value
 nameJSON name =
@@ -174,7 +199,7 @@ runQuery dbReader timeout query output n onError = do
           ranked = sortOn (\m -> (termSize m.solution, m.item.canonicalName, m.item.position)) (filter accepted r.matches)
           grouped = groupCopies (.item) ranked
       if output.json
-        then BL.putStrLn (encodeResults n [(m.item, others) | (m, others) <- grouped])
+        then BL.putStrLn (encodeResults n [(m.item, others, Nothing) | (m, others) <- grouped])
         else do
           let (shown, rest) = splitAt n grouped
           putResult r shown

@@ -236,7 +236,9 @@ aegle lookup HN.ApproximateOrder.Scores.bound --library agda-tensor-geometry
 aegle search ': (A B : U) → (A → B) → A → B' --json --limit 5
 ```
 
-`lookup` matches a qualified declaration or re-export exactly. It returns the
+`lookup` matches the name of a declaration or re-export exactly; without a module
+it finds the name in every module. If `AGDA_DIR` registers the library, it shows
+the declaration as written and the headers of the enclosing modules. It returns the
 canonical name and can read completed modules during indexing. Both commands
 accept `--library` for the defining library and `--limit` for the number of
 results. Type search applies these options after matching.

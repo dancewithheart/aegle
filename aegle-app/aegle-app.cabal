@@ -57,6 +57,7 @@ library
       Aegle.Cli.LogFiles
       Aegle.Cli.Search
       Aegle.Cli.Serve
+      Aegle.Cli.Source
       Aegle.Web
   other-modules:
       Paths_aegle_app

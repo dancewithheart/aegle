@@ -905,21 +905,26 @@ itemRows = Decoders.rowList do
   pure $! LibraryItem {..}
 
 
--- Match exact names, including re-exports. Use the base table so that
+-- Match exact names, including re-exports. A name without a dot matches the
+-- last component. Use the base table so that
 -- completed modules are visible even before the final view refresh.
 lookupItems :: Connection -> T.Text -> Maybe T.Text -> Int -> IO [LibraryItem]
 lookupItems conn name library limit =
   orThrow $ flip run conn $ statement () $ dynamicallyParameterized sql itemRows False
   where
+    qualified = T.any (== '.') name
     sql =
       """
       SELECT i.canonical_name, i.kind, i.signature, i.original_signature,
              ARRAY[]::text[], i.module_name, i.position, i.copy_of
       FROM library_items i
-      WHERE (split_part(i.canonical_name, ';', 2) =
+      WHERE (
       """
+      <> (if qualified then "split_part(i.canonical_name, ';', 2)" else "substring(i.canonical_name FROM '[^.]*$')")
+      <> " = "
       <> Snippet.param name
-      <> " OR i.canonical_name IN (SELECT canonical_name FROM exports WHERE export_as_qual_ = "
+      <> " OR i.canonical_name IN (SELECT canonical_name FROM exports WHERE "
+      <> (if qualified then "export_as_qual_ = " else "export_as_unqual = ")
       <> Snippet.param name <> "))"
       <> foldMap (\lib -> " AND split_part(i.canonical_name, ';', 1) = " <> Snippet.param lib) library
       <> " ORDER BY i.canonical_name, i.module_name, i.position, i.id LIMIT "

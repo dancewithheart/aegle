@@ -83,7 +83,7 @@ instance HasParser Command where
         output <- outputSettings
         pure $ Search Search.Command {..}
 
-      lookupCommand = command "lookup" "Look up a qualified Agda declaration or re-export" (Lookup <$> nameQuery)
+      lookupCommand = command "lookup" "Look up a declaration or re-export by its name, qualified or not" (Lookup <$> nameQuery)
 
       nameQuery = do
         connSetting <- connectionSetting

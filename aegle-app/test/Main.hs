@@ -230,6 +230,8 @@ resumeTests url =
         alias @?= direct
         other <- names "Dependent.const" (Just "other")
         other @?= []
+        unqualified <- names "const" Nothing
+        unqualified @?= direct
   ]
 
 data Interrupted = Interrupted
