@@ -469,7 +469,7 @@ apply f xs = PApp f xs
 parsePatterns :: Definitions -> [KnownName] -> T.Text -> Either PatternError Query
 parsePatterns definitions names src = do
   let (substrings, body) = nameFilter (tokenize src)
-  patterns <- traverse parsePart (splitCommas body)
+  patterns <- traverse parsePart (splitCommas (existentials body))
   let unknown = nubOrd (concatMap (unknowns . partPattern) patterns)
       unresolved = nubOrd [c.written | c <- concatMap (constantsOf . partPattern) patterns, S.null c.denotes, not (builtin c)]
   unless (null (unknown <> unresolved)) $ Left (UnknownNames (unknown <> unresolved))
@@ -489,6 +489,16 @@ parsePatterns definitions names src = do
         ]
     -- defined by syntax declarations, which the index does not contain
     special = ["_,_" | "_,_" `M.notMember` known]
+
+    -- @∃ i, P@, as in other proof assistants, is @∃ λ i → P@
+    existentials = \case
+      Word "∃" : ts
+        | (xs@(_ : _), Word "," : rest) <- break (== Word ",") ts,
+          all variable xs ->
+            concat [[Word "∃", Word "λ", x, Word "→"] | x <- xs] <> existentials rest
+      t : ts -> t : existentials ts
+      [] -> []
+    variable = \case Word w -> T.length w <= 2 && T.all isLower (T.take 1 w); _ -> False
 
     nameFilter ts = case break (== Word ":") ts of
       (before, _ : after) | all isName before -> ([w | Word w <- before], after)

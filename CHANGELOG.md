@@ -18,6 +18,11 @@ and this project adheres to the
 - Statements keep the names of functions such as `Tensor.Legwise.kron`, defined in a
   module over a record. Before, such functions were replaced by their definitions.
 - `aegle find` lists declarations of `…Example` modules last.
+- If nothing matches, `aegle find` shows the closest statements that mention the same
+  names, the statements that are too large to compare, and the libraries searched.
+- If no declaration has the given name, `aegle lookup` lists names that contain it, or
+  similar names.
+- Patterns accept `∃ i, P` for `∃ λ i → P`.
 - Fields of known records are replaced by their values if these are definitions.
   For example, `Data.Integer.Properties.i⊓j≤i` is stored as `i ⊓ j ≤ i`.
 - `aegle search` writes candidate timings to `~/.local/state/aegle/search` instead of

@@ -2,6 +2,7 @@
 module ImportTests (importTests) where
 
 import Aegle.Cli.Import
+import Aegle.Cli.Names
 import Aegle.Cli.Outline
 import Aegle.Core.Name
 import Aegle.Prelude
@@ -72,6 +73,11 @@ importTests =
       take 1 (similarNames 0.6 "n≤m⊔n" names) @?= ["p≤q⊔p"]
       similarNames 0.6 "neg-injectve" names @?= ["neg-injective"]
       similarNames 0.6 "frobnicate" names @?= []
+  , testCase "names that contain the word come before similar names" $ do
+      let names = ["delta-right", "Delta-R", "sum-split", "sum-splits", "split"]
+      namesLike "delta-r" names @?= ["Delta-R", "delta-right"]
+      namesLike "split" names @?= ["split", "sum-split", "sum-splits"]
+      namesLike "sum-splitt" names @?= ["sum-split", "sum-splits"]
   , testCase "matching declarations are listed below their headers" $ do
       let entries =
             declarations . T.unlines $

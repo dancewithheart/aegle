@@ -18,6 +18,7 @@ module Aegle.Cli.Search
   )
 where
 
+import Aegle.Cli.Names
 import Aegle.Cli.Source
 import Aegle.Core.Isomorphism
 import Aegle.Core.Name
@@ -112,18 +113,35 @@ lookupDeclaration Lookup {..} = do
   n <- displayLimit output
   when (any T.null (T.splitOn "." qualifiedName)) $
     die "Expected a name such as +-comm or Data.Nat.Properties.+-comm"
-  rows <- withConnect connSetting $ \conn -> lookupItems conn qualifiedName output.library (n + 1)
+  let (qualifier, unqualified) = splitName qualifiedName
+  (rows, others) <- withConnect connSetting $ \conn -> do
+    rows <- lookupItems conn qualifiedName output.library (n + 1)
+    others <- if null rows then take 8 . namesLike unqualified <$> declaredNames conn else pure []
+    declarations <- for others \x -> (x,) . modulesOf qualifier <$> lookupItems conn x output.library 200
+    pure (rows, [(x, ms) | (x, ms@(_ : _)) <- declarations])
   readSource <- sourceReader
   let (items, rest) = splitAt n rows
   sources <- for items readSource
   if output.json then BL.putStrLn (encodeResults n (zip3 items (repeat []) sources <> [(item, [], Nothing) | item <- rest])) else do
-    when (null items) $ hPutStrLn stderr "No matching declaration"
+    when (null items) $
+      putStrLn $
+        "No declaration is called " <> T.unpack qualifiedName <> "."
+          <> (if null others then "" else " Similar names, with up to three of their modules:")
+    for_ others \(x, ms) ->
+      putStrLn . T.unpack $ "  " <> x <> "  -- " <> T.intercalate ", " (take 3 ms)
     for_ (zip items sources) \(item@LibraryItem {..}, source) ->
       Prettyprinter.Render.Terminal.putDoc $
         case source of
           Nothing -> pretty (qualified canonicalName) <+> colon <+> pretty (Unqualified originalSignature) <> line <> location item
           Just s -> pretty (qualified canonicalName) <> line <> location item <> sourceDoc s
     unless (null rest) $ hPutStrLn stderr "More matches available"
+
+-- | The modules of the declarations: first the given one, then those without
+-- copies and with short names.
+modulesOf :: T.Text -> [LibraryItem] -> [T.Text]
+modulesOf preferred items =
+  map (\(_, _, _, m) -> m) . sort . nubOrd $
+    [(m /= preferred, isJust item.copyOf, T.count "." m, m) | item <- items, let m = coerce item.canonicalName.moduleName]
 
 location :: LibraryItem -> Doc ann
 location LibraryItem {..} = indent 2 (pretty canonicalName.libName <+> pretty moduleName <> "#" <> pretty position) <> line

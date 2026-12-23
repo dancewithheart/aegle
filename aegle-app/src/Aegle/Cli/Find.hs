@@ -3,17 +3,20 @@ module Aegle.Cli.Find (find, findItems) where
 
 import Aegle.Cli.Search
 import Aegle.Cli.Source
-import Aegle.Core.Term (Unqualified (..))
+import Aegle.Core.Term (Unqualified (..), constants)
 import Aegle.Database.Backend
-import Aegle.Core.Name (ModuleName (..), QName (..))
+import Aegle.Core.Name (ModuleName (..), Name (..), QName (..))
 import Aegle.Database.Backend.PostgreSQL
 import Aegle.Prelude hiding (find, (.=))
 import Aegle.Search.Pattern
 import Data.Aeson ((.=))
 import Data.Aeson qualified as JSON
 import Data.ByteString.Lazy.Char8 qualified as BL
+import Data.Int (Int64)
 import Data.List.NonEmpty qualified as NE
+import Data.Set qualified as S
 import Data.Text qualified as T
+import Data.Text.IO qualified as T
 import Hasql.Connection (Connection)
 import Prettyprinter
 import Prettyprinter.Render.Text
@@ -24,7 +27,12 @@ import System.Timeout qualified as Timeout
 find :: Command -> IO ()
 find Command {..} = do
   n <- displayLimit output {limit = output.limit <|> Just 10}
-  result <- withConnect connSetting \conn -> timeout' $ findItems conn output.library query
+  (result, miss) <- withConnect connSetting \conn -> do
+    result <- timeout' $ findItems conn output.library query
+    miss <- case result of
+      Right (pattern_, []) -> Timeout.timeout 10_000_000 $ explainMiss conn output.library pattern_
+      _ -> pure Nothing
+    pure (result, miss)
   (pattern_, matches) <- either (die . displayException) pure result
   readSource <- sourceReader
   let (shown, rest) = splitAt n (groupCopies snd matches)
@@ -34,7 +42,7 @@ find Command {..} = do
   if output.json
     then
       BL.putStrLn . JSON.encode $
-        JSON.object
+        JSON.object $
           [ "readAs" .= readAs,
             "results"
               .= [ JSON.object (itemJSON item others <> sourceJSON source <> ["reversed" .= True | rank.reversed])
@@ -43,6 +51,7 @@ find Command {..} = do
             "total" .= total,
             "truncated" .= not (null rest)
           ]
+            <> foldMap (\m -> ["mentionSameNames" .= map (qualified . (.canonicalName)) m.closest, "largeStatements" .= map qualified m.large, "libraries" .= m.libraries]) miss
     else do
       hPutStrLn stderr $ T.unpack $ "Pattern: " <> readAs
       for_ (zip shown sources) \(((rank, item), others), source) ->
@@ -55,11 +64,61 @@ find Command {..} = do
             <> (if null others then mempty else indent 2 ("copies:" <+> hsep (punctuate comma (pretty . qualified <$> others))) <> line)
       hPutStrLn stderr $
         show (length shown) <> " of " <> show total <> " matches"
-          <> (if total == 0 then "; statements above " <> show (maxStatementBytes `div` 1000) <> " kB are not searched" else "")
+      for_ miss \Miss {..} -> do
+        unless (null names) $
+          T.putStrLn $
+            if mentions == 0
+              then "No statement mentions all of " <> T.intercalate ", " names <> "."
+              else T.pack (show mentions) <> (if mentions == 1 then " statement mentions " else " statements mention ") <> T.intercalate ", " names <> ". The shortest:"
+        for_ closest \item ->
+          readSource item >>= T.putStr . render . \source ->
+            pretty (qualified item.canonicalName) <> line <> location item
+              <> maybe (indent 2 (pretty (Unqualified item.originalSignature)) <> line) sourceDoc source
+        unless (null large) $
+          T.putStrLn $ "Not compared, because their statements are too large and may mention these names: " <> T.intercalate ", " (qualified <$> large)
+        T.putStrLn $ "Searched: " <> T.intercalate ", " libraries <> "."
+        when (missing > 0) $
+          T.putStrLn $ T.pack (show missing) <> " modules are not indexed; `aegle status` lists them. Search their sources with `rg`."
+        T.putStrLn "Try the conclusion only (⊢ …), or fewer names. `aegle lookup WORD` finds names that contain a word."
   where
     timeout' m = Timeout.timeout timeout m >>= maybe (die "Timeout. Add a definition to the pattern, or use --library.") pure
     render :: Doc ann -> T.Text
     render = renderStrict . layoutPretty (LayoutOptions Unbounded)
+
+-- | What to tell about a pattern without matches.
+data Miss = Miss
+  { -- | The definitions in the pattern.
+    names :: [T.Text],
+    -- | The number of statements that mention all of them.
+    mentions :: Int,
+    closest :: [LibraryItem],
+    -- | Declarations with statements above 'maxStatementBytes' that contain the names.
+    large :: [QName],
+    libraries :: [T.Text],
+    -- | The number of modules that are not indexed.
+    missing :: Int64
+  }
+
+explainMiss :: Connection -> Maybe T.Text -> Query -> IO Miss
+explainMiss conn library query = do
+  let groups = requiredNames query
+      names = concatMap (take 1) groups
+      mentioned item = S.map (coerce . (.name)) (constants item.originalSignature)
+      mentionsAll item = all (any (`S.member` mentioned item)) groups
+      -- `_-_` can also stand for `_∸_`; prefer the names as written
+      otherNames item = length (filter (`S.notMember` mentioned item) names)
+      key item = (inExample item.canonicalName, otherNames item, T.length (T.pack (show (pretty item.originalSignature))))
+      step (n, best) items = do
+        let new = [item | item <- items, isNothing item.copyOf, mentionsAll item]
+        pure $! (n + length new, take 3 . map snd . sortOn fst $ [(key item, item) | item <- best <> new])
+  (mentions, closest) <- if null groups then pure (0, []) else foldStatements conn library [] (NE.singleton groups) step (0, [])
+  large <- if null groups then pure [] else largeStatements conn library groups 3
+  (libraries, missing) <- coverage conn
+  pure Miss {libraries = maybe libraries pure library, ..}
+
+-- | Examples are listed after other declarations.
+inExample :: QName -> Bool
+inExample q = "Example" `T.isInfixOf` coerce q.moduleName
 
 -- | The matching declarations, best first. Those from modules of examples, named
 -- @…Example@, come last.
@@ -75,5 +134,4 @@ findItems conn library query = do
           pure $! foldl' (flip (:)) found new
     matches <- foldStatements conn library parsed.names (NE.nub (requiredNames parsed NE.:| [requiredNames unfolded])) step []
     pure (parsed, sortOn (\(rank, item) -> (inExample item.canonicalName, rank, item.canonicalName)) matches)
-  where
-    inExample q = "Example" `T.isInfixOf` coerce q.moduleName
+

@@ -27,6 +27,9 @@ module Aegle.Database.Backend.PostgreSQL
     foldStatements,
     smallDefinitions,
     maxStatementBytes,
+    largeStatements,
+    declaredNames,
+    coverage,
   )
 where
 
@@ -1089,6 +1092,40 @@ foldStatements conn library substrings alternatives step = go (0 :: Int64)
     small column = "octet_length(" <> column <> ") <= " <> Snippet.param (fromIntegral maxStatementBytes :: Int64)
     contains :: Snippet.Snippet -> T.Text -> Snippet.Snippet
     contains column text = "position(" <> Snippet.param (BS.take 255 (T.encodeUtf8 text)) <> " IN " <> column <> ") > 0"
+
+-- | The declarations whose statements are too large for 'foldStatements' and
+-- contain a name from each group. Copies and examples are left out.
+largeStatements :: Connection -> Maybe T.Text -> [[T.Text]] -> Int -> IO [QName]
+largeStatements conn library groups limit =
+  orThrow $ flip run conn $ statement () $ dynamicallyParameterized sql (Decoders.rowList (Decoders.column nonNullQNameDec)) False
+  where
+    sql =
+      "SELECT canonical_name FROM library_items WHERE copy_of IS NULL AND position('Example' IN canonical_name) = 0 AND octet_length(original_signature) > "
+        <> Snippet.param (fromIntegral maxStatementBytes :: Int64)
+        <> foldMap (\lib -> " AND split_part(canonical_name, ';', 1) = " <> Snippet.param lib) library
+        <> foldMap (\names -> " AND (false" <> foldMap (\x -> " OR position(" <> Snippet.param (BS.take 255 (T.encodeUtf8 x)) <> " IN original_signature) > 0") names <> ")") groups
+        <> " ORDER BY octet_length(original_signature), canonical_name LIMIT "
+        <> Snippet.param (fromIntegral limit :: Int64)
+
+-- | The names of all declarations, without their modules.
+declaredNames :: Connection -> IO [T.Text]
+declaredNames conn = V.toList <$> orThrow (flip run conn $ statement () [vectorStatement|
+  SELECT DISTINCT substring(canonical_name FROM '[^.]*$') :: text FROM library_items
+  |])
+
+-- | The indexed libraries, and the number of modules that could not be indexed.
+coverage :: Connection -> IO ([T.Text], Int64)
+coverage conn = orThrow $ flip run conn $ transactionNoRetry RepeatableRead Read do
+  libraries <- Tx.statement () [vectorStatement|
+    SELECT DISTINCT split_part(canonical_name, ';', 1) :: text FROM library_items ORDER BY 1
+    |]
+  recorded <- Tx.statement () [singletonStatement|
+    SELECT (to_regclass('module_problems') IS NOT NULL) :: boolean
+    |]
+  missing <- if not recorded then pure 0 else Tx.statement () [singletonStatement|
+    SELECT count(DISTINCT source_module) :: int8 FROM module_problems
+    |]
+  pure (V.toList libraries, missing)
 
 -- | The bodies of the definitions that searches may unfold, decoded on demand.
 -- Large bodies are proofs or computed data rather than abbreviations.

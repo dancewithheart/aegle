@@ -31,6 +31,10 @@ patternTests =
       readAs "suc x + y" @?= Right "(suc x) + y"
   , testCase "commas and names before a colon restrict the search" $
       readAs "comm : _+_, suc" @?= Right "comm : _+_, suc"
+  , testCase "a comma after a variable bound by ∃ starts the body" $ do
+      readAs "x ≤ y → ∃ z, x + z ≡ y" @?= readAs "x ≤ y → ∃ λ z → x + z ≡ y"
+      readAs "∃ x y, x ≤ y" @?= readAs "∃ λ x → ∃ λ y → x ≤ y"
+      readAs "∃ x, _+_, suc" @?= readAs "∃ λ x → _+_, suc"
   , testCase "errors name the unknown words" $ do
       readAs "frobnicate x ≡ y" @?= Left (UnknownNames ["frobnicate"])
       readAs "x ≡" @?= Left SyntaxError
@@ -98,7 +102,7 @@ patternTests =
     matches query statement = assertBool (T.unpack query) (isJust (rank query statement))
     misses query statement = assertBool (T.unpack query) (isNothing (rank query statement))
 
-    constants' = ["_≡_", "_≤_", "_<_", "_≱_", "_+_", "_*_", "_∣_", "∣_∣", "_⊎_", "¬_", "⊥", "+", "suc", "zero", "map", "Commutative"] :: [T.Text]
+    constants' = ["_≡_", "_≤_", "_<_", "_≱_", "_+_", "_*_", "_∣_", "∣_∣", "_⊎_", "¬_", "⊥", "+", "suc", "zero", "map", "Commutative", "∃"] :: [T.Text]
     names = KnownName "ℕ" "Demo" (q "Nat") : [KnownName x "Demo" (q x) | x <- constants']
     q x = QName "demo" "Demo" (Name x)
     con = Opaque . q
