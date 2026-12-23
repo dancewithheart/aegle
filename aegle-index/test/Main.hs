@@ -365,6 +365,36 @@ tests = testGroup "Aegle.Index"
                   (Core.App (global "G") (Core.App (global "K") (apply "F" 0)))
                   (Core.Pi "Y" Core.U (Core.App (Core.App (global "J") (apply "F" 1)) (Core.Var 0)))
             ]
+  , testCase "a string literal in a type becomes a constant" do
+      dir <- (</> "aegle-index-test-literal") <$> getTemporaryDirectory
+      removePathForcibly dir
+      createDirectoryIfMissing True (dir </> "literal" </> "src")
+      writeFile (dir </> "literal" </> "literal.agda-lib") "name: literal\ninclude: src\n"
+      writeFile (dir </> "literal" </> "src" </> "Literal.agda") $
+        unlines
+          [ "module Literal where",
+            "open import Agda.Builtin.String",
+            "open import Agda.Builtin.Char",
+            "postulate",
+            "  P : String → Char → Set",
+            "  p : P \"a.b\" 'c'"
+          ]
+      checked <-
+        Index.validate
+          (Index.Config [Index.LibraryConfig Index.None (dir </> "literal")] Nothing Nothing False mempty)
+          silentLogger
+      fragments <- Index.runChecked checked Index.noStore mempty (\_ -> pure ()) (Foldl.generalize Foldl.list)
+      let constant m x = Core.Opaque (TS.QName "agda-builtins" m x)
+      [ show d.signature
+        | d <- concatMap (foldMap (.definitions) . (.content)) fragments,
+          d.name.libName == "literal",
+          d.name.name == "p"
+        ]
+        @?= [ show $
+                Core.App
+                  (Core.App (Core.Opaque (TS.QName "literal" "Literal" "P")) (constant "Agda.Builtin.String" "\"a.b\""))
+                  (constant "Agda.Builtin.Char" "'c'")
+            ]
   , testCase "a module copy records the definition it copies" do
       dir <- (</> "aegle-index-test-origin") <$> getTemporaryDirectory
       removePathForcibly dir

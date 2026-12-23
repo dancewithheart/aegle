@@ -240,4 +240,14 @@ translateLit = \case
         then iterate' n (TS.Opaque suc `TS.App`) (TS.Opaque zero)
         else -- an opaque constant named by the numeral, next to `zero`
           TS.Opaque zero {TS.name = TS.Name (T.pack (show n))}
-  x -> aegleError $ vcat ["cannot compile literal:", nest 2 $ prettyTCM x]
+  x@LitString {} -> constant BuiltinString x
+  x@LitChar {} -> constant BuiltinChar x
+  x@LitFloat {} -> constant BuiltinFloat x
+  x@LitWord64 {} -> constant BuiltinWord64 x
+  x@LitQName {} -> constant BuiltinQName x
+  x@LitMeta {} -> constant BuiltinAgdaMeta x
+  where
+    -- an opaque constant named by the literal, next to its type
+    constant builtin x = do
+      ty <- translateQName =<< getBuiltinName_ builtin
+      pure $ TS.Opaque ty {TS.name = TS.Name (T.pack (prettyShow x))}
