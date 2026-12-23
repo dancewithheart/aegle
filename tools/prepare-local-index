@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Prepare local index inputs. No database access or source checkout changes.
+# Prepare local index inputs in generated/local or the given absolute directory.
+# No database access or source checkout changes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 workspace=$(dirname "$PWD")
 stdlib=${AGDA_STDLIB:-"$HOME/agda-stdlib"}
-out="$PWD/generated/local"
+out=${1:-"$PWD/generated/local"}
 mkdir -p generated
 stage=$(mktemp -d "$PWD/generated/stage.XXXXXXXX")
 atg="$workspace/agda-tensor-geometry"
