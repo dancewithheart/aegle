@@ -72,6 +72,19 @@ importTests =
       take 1 (similarNames 0.6 "n≤m⊔n" names) @?= ["p≤q⊔p"]
       similarNames 0.6 "neg-injectve" names @?= ["neg-injective"]
       similarNames 0.6 "frobnicate" names @?= []
+  , testCase "matching declarations are listed below their headers" $ do
+      let entries =
+            declarations . T.unlines $
+              [ "module A where",
+                "  module B where",
+                "    x₁ : ℕ",
+                "    y : ℕ",
+                "    x₂ : ℕ",
+                "  module C where",
+                "    z : ℕ",
+                "  x₃ : ℕ"
+              ]
+      map (.line) (select ("x" `T.isPrefixOf`) entries) @?= [1, 2, 3, 5, 8]
   , testCase "an outline lists signatures, headers and private names" $ do
       let entry line column names header private text = Entry {..}
       declarations

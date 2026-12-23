@@ -7,6 +7,7 @@ module Aegle.Cli.Outline
     -- * Exported for tests
     Entry (..),
     declarations,
+    select,
   )
 where
 
@@ -49,7 +50,7 @@ outline Command {..} = do
       contents <- readText path >>= maybe (die ("Cannot read " <> path)) pure
       hPutStrLn stderr path
       let entries = [e | e <- declarations contents, isFile || not e.private]
-          shown = if null words then entries else map onlyMatching (select entries)
+          shown = if null words then entries else map onlyMatching (select matches entries)
       for_ shown \e ->
         T.putStrLn $ T.justifyRight 5 ' ' (T.pack (show e.line)) <> "  " <> T.replicate e.column " " <> (if e.private then "private " else "") <> shorten e.text
       when (null shown) $ hPutStrLn stderr "No declaration matches"
@@ -62,10 +63,15 @@ outline Command {..} = do
       items ->
         let unlisted = T.unwords (takeWhile (`notElem` directives) (T.words e.text))
          in e {text = unlisted <> " (" <> T.intercalate "; " [item | (x, item) <- items, matches x] <> ")"}
-    -- the matching declarations, below the headers that enclose them
-    select = concat . snd . mapAccumL step []
+
+-- | The matching declarations, each below the headers that enclose it. A header
+-- is listed once.
+select :: (T.Text -> Bool) -> [Entry] -> [Entry]
+select matches = concat . snd . mapAccumL step []
+  where
+    -- the first argument: enclosing headers that are not listed yet, innermost first
     step headers e
-      | any matches e.names = (if e.header then [] else enclosing, reverse (e : enclosing))
+      | any matches e.names = ([], reverse (e : enclosing))
       | otherwise = ([e | e.header] <> enclosing, [])
       where
         enclosing = dropWhile (\h -> h.column >= e.column) headers
