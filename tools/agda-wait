@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# agda-wait [FILE|DIR] [--max SECONDS]
+# Wait until no agda-check.sh runs or waits in the working tree of FILE (default: the current directory), then print
+# the results of its last checks. Returns at once if there is nothing to wait for. Use it instead of `sleep`.
+# Exit status: that of the last check; 75 if a check still runs after SECONDS (default 110, below the usual limit
+# of 120 s for a command).
+max=110; at=.
+while [ $# -gt 0 ]; do case "$1" in --max) max=${2:?seconds}; shift 2;; -h|--help) sed -n '2,6p' "$0"; exit 0;; *) at=$1; shift;; esac; done
+[ -d "$at" ] || at=$(dirname "$at"); root=$(cd "$at" && pwd -P) || exit 2
+while [ "$root" != / ] && ! ls "$root"/*.agda-lib >/dev/null 2>&1; do root=$(dirname "$root"); done
+[ "$root" = / ] && { echo "agda-wait: no .agda-lib above $at" >&2; exit 2; }
+DIR=${AGDA_SLOT_DIR:-/tmp/agda-slots}; LOG=${AGDA_CHECK_LOG:-$HOME/agda_research/agda-check-times.tsv}
+busy() {   # an agda-check.sh, queued or running, was started in the tree (not a shell that only names the script)
+  local p d
+  for p in $(pgrep -f '^([^ ]*/)?bash ([^ ]*/)?agda-check\.sh'); do
+    d=$(readlink "/proc/$p/cwd") || continue; case "$d/" in "$root"/*) return 0;; esac; done
+  return 1; }
+SECONDS=0; free=0
+while [ $free -lt 2 ]; do      # twice: a check that repeats with more memory gives up its lock for a moment
+  if busy; then free=0; else free=$((free+1)); fi
+  [ $SECONDS -ge "$max" ] && [ $free = 0 ] && { echo "agda-wait: still checking after $SECONDS s: $(cat "$DIR"/now.* 2>/dev/null | tr '\n' ' ')(all trees)"; exit 75; }
+  [ $free -lt 2 ] && sleep 0.5
+done
+rows=$(awk -F'\t' -v r="$root" '$2==r' "$LOG" | tail -n 3)
+[ -z "$rows" ] && { echo "agda-wait: nothing running, and no earlier check in $root"; exit 0; }
+echo "agda-wait: nothing running in $root after $SECONDS s; last checks:"; echo "$rows" | cut -f1,3,5,9,12-
+exit "$(echo "$rows" | tail -n 1 | grep -o 'exit=[0-9]*' | cut -d= -f2)"
