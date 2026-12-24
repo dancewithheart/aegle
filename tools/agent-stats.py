@@ -18,6 +18,7 @@ def kind(name, i):
     if name in ("Read", "Grep", "Glob"): return "read"
     if name == "Agent": return "start agent"
     if name != "Bash": return "other"
+    if re.search(r"\bsleep\s+[\d$]|\btail -f\b", c): return "sleep"          # waiting for something else, by polling
     if re.search(r"agda-check\.sh|lemmas-\d+/check\.sh|\bcheck\.sh\s|bin/agda\b", c) and not re.match(r"\s*(cat|sed|grep|rg|head)\b", c): return "agda check"
     if "agda-session" in c: return "agda session"
     if re.search(SEARCH, c): return "aegle"
@@ -53,6 +54,7 @@ def read(path):
                 t0, name, i = pend.pop(b["tool_use_id"]); marks.append((now, "in"))
                 c = b.get("content"); text = c if isinstance(c, str) else " ".join(x.get("text", "") for x in c or [] if isinstance(x, dict))
                 k = kind(name, i); r = dict(id=b["tool_use_id"], start=round(t0, 1), seconds=round(now - t0, 1), kind=k, failed=bool(b.get("is_error")))
+                if k == "sleep": r["command"] = str(i.get("command", ""))[:300]
                 cmd = str(i.get("command", ""))
                 if k == "aegle":
                     r["query"] = cmd[:400]; r["empty"] = bool(re.search(r"^(No (declaration|file or module|statement|match)|0 of 0|0 matches)|Nothing matches", text, re.M))
@@ -85,7 +87,7 @@ def update(days):
     return agents, [json.loads(l) for l in open(cf)]
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("--days", type=float, default=2); ap.add_argument("--match", default=""); ap.add_argument("--since", default="")
+    ap = argparse.ArgumentParser(); ap.add_argument("--days", type=float, default=2); ap.add_argument("--match", default=""); ap.add_argument("--since", default=""); ap.add_argument("--top", type=int, default=8)
     o = ap.parse_args(); agents, calls = update(o.days)
     t0 = D.datetime.fromisoformat(o.since).timestamp() if o.since else time.time() - o.days * 86400
     ag = {k: a for k, a in agents.items() if o.match in k and a["end"] >= t0 and a["steps"]}
@@ -97,4 +99,10 @@ if __name__ == "__main__":
     for k, v in sorted(by.items(), key=lambda x: -sum(c["seconds"] for c in x[1])):
         s = sorted(c["seconds"] for c in v)
         print(f"{k:13} {len(v):6} calls {sum(s)/3600:7.2f} h  median {s[len(s)//2]:6.1f} s  p90 {s[int(.9*len(s))]:7.1f} s  failed {sum(c['failed'] for c in v):4}")
+    runs = collections.defaultdict(list)
+    for c in sorted(by.get("agda check", []), key=lambda c: c["start"]):
+        if c.get("file"): runs[c["agent"], c["file"].split("/")[-1]].append(c)
+    stuck = sorted(((len(v), sum(c["seconds"] for c in v) / 60, k) for k, v in runs.items() if len(v) >= 8), reverse=True)
+    print(f"files checked 8 times or more by one agent: {len(stuck)} of {len(runs)}, {sum(n for n, _, _ in stuck)} of {sum(map(len, runs.values()))} checks")
+    for n, m, (a, f) in stuck[:o.top]: print(f"  {n:3} checks {m:6.1f} min  {f}  {a.split('/')[-1][:20]}")
     q = by.get("aegle", []); print(f"aegle: {sum(c.get('empty', False) for c in q)} of {len(q)} commands had an empty answer")

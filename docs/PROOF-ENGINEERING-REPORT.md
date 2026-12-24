@@ -281,7 +281,8 @@ summary table count as evidence.
 
 ```sh
 git show COMMIT                       # any commit named above, in its repository
-python3 scripts/agda-stats.py         # ATG: throughput, waiting, memory, failures
+python3 ~/agda_research/agda-stats.py # check log: throughput, waiting, memory, failures
+python3 tools/agent-stats.py --days 2 # aegle: agents' calls, sleeping, repeated checks, empty searches
 /usr/bin/time -v agda FILE.agda +RTS -A256M -M3G -RTS
 ```
 
@@ -294,4 +295,6 @@ measured.
 
 | Date | Change | Commit | Before | After | Method |
 |---|---|---|---|---|---|
+| 2026-12-24 | Trial: four small agents on 20 lemmas that `agda-session` had not proved | none | 0 of 20 (`agda-session`) | 20 of 20, 44 to 80 s per agent in parallel | statements compared, all files checked again; easy lemmas, no comparison with the present way of working |
+| 2026-12-24 | `agent-stats` counts sleeping separately | this commit | hidden under "read" | 12.8 % of tokens in steps that sleep | ATG transcripts of three days; weights: output 5, cache write 1.25, cache read 0.1 |
 | 2026-12-24 | `outline` accepts part of a module name | `3c13388` | full name required | any part | 36 tests pass |
