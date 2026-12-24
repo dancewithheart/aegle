@@ -29,6 +29,10 @@ patternTests =
       readAs "⊢ ∣ x * y ∣ ≡ ∣ x ∣ * ∣ y ∣" @?= Right "⊢ (∣ (x * y) ∣) ≡ ((∣ x ∣) * (∣ y ∣))"
   , testCase "a constructor called + does not hide addition" $
       readAs "suc x + y" @?= Right "(suc x) + y"
+  , testCase "a letter is an operator only between arguments" $ do
+      readAs "n C k ≡ y" @?= Right "(n C k) ≡ y"
+      readAs "(suc n) C k ≡ y" @?= Right "((suc n) C k) ≡ y"
+      readAs "suc C ≡ y" @?= Right "(suc C) ≡ y"
   , testCase "commas and names before a colon restrict the search" $
       readAs "comm : _+_, suc" @?= Right "comm : _+_, suc"
   , testCase "a comma after a variable bound by ∃ starts the body" $ do
@@ -108,7 +112,7 @@ patternTests =
     matches query statement = assertBool (T.unpack query) (isJust (rank query statement))
     misses query statement = assertBool (T.unpack query) (isNothing (rank query statement))
 
-    constants' = ["_≡_", "_≤_", "_<_", "_≱_", "_+_", "_*_", "_∣_", "∣_∣", "_⊎_", "¬_", "⊥", "+", "suc", "zero", "map", "Commutative", "∃"] :: [T.Text]
+    constants' = ["_≡_", "_≤_", "_<_", "_≱_", "_+_", "_*_", "_∣_", "∣_∣", "_C_", "_⊎_", "¬_", "⊥", "+", "suc", "zero", "map", "Commutative", "∃"] :: [T.Text]
     names = KnownName "ℕ" "Demo" (q "Nat") : [KnownName x "Demo" (q x) | x <- constants']
     q x = QName "demo" "Demo" (Name x)
     con = Opaque . q

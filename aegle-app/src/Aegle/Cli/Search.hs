@@ -134,7 +134,9 @@ lookupDeclaration Lookup {..} = do
           importers <- if length found > 1 then moduleImporters conn (nubOrd [coerce r.moduleName | r <- found]) else pure mempty
           let key r = Down (M.findWithDefault 0 (coerce r.moduleName) importers)
           pure (take (n + 1) (sortOn key found))
-        else lookupItems conn qualifiedName output.library (n + 1)
+        else do
+          found <- lookupItems conn qualifiedName output.library (n + 1)
+          if null found then take (n + 1) . filter (endsWith qualifier) <$> lookupItems conn unqualified output.library 10000 else pure found
     others <- if null rows then take 8 . namesLike unqualified <$> declaredNames conn else pure []
     declarations <- for others \x -> (x,) . modulesOf qualifier <$> lookupItems conn x output.library 200
     pure (rows, [(x, ms) | (x, ms@(_ : _)) <- declarations])
@@ -163,6 +165,10 @@ lookupDeclaration Lookup {..} = do
           Nothing -> pretty (qualified canonicalName) <+> colon <+> pretty (Unqualified originalSignature) <> line <> location item
           Just s -> pretty (qualified canonicalName) <> line <> location item <> sourceDoc s
     unless (null rest) $ hPutStrLn stderr "More matches available"
+
+-- | All.tabulate also stands for Data.List.Relation.Unary.All.tabulate.
+endsWith :: T.Text -> LibraryItem -> Bool
+endsWith qualifier item = ("." <> qualifier) `T.isSuffixOf` coerce item.canonicalName.moduleName
 
 -- | The modules of the declarations: first the given one, then those without
 -- copies and with short names.

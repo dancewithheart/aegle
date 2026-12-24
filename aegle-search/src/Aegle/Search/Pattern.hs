@@ -497,8 +497,16 @@ parsePatterns definitions names src = do
         | op <- L.sortOn (Down . T.length) (M.keys known <> special),
           T.any (== '_') op,
           let ps = pieces op,
-          Part p : _ <- [filter (/= Hole) ps]
+          Part p : _ <- [filter (/= Hole) ps],
+          not (isVariable p) || infixLetter p
         ]
+    -- n C k is a binomial coefficient, but P in All P xs is a variable: a
+    -- letter is an operator if it only occurs after possible left arguments
+    infixLetter p = and [maybe False leftArgument before | (before, Word w) <- zip (Nothing : map Just tokens) tokens, w == p]
+    tokens = snd (nameFilter (tokenize src))
+    leftArgument = \case
+      Word w -> w == "_" || isVariable w || T.all isDigit w
+      Special c -> c `elem` (")}⦄" :: String)
     -- defined by syntax declarations, which the index does not contain
     special = ["_,_" | "_,_" `M.notMember` known]
 
