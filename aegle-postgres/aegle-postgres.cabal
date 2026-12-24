@@ -24,6 +24,7 @@ data-files:
     migration/202612240000_copy_of.sql
     migration/202612240001_name_indexes.sql
     migration/202612240002_keys.sql
+    migration/202612240003_constants.sql
 
 source-repository head
   type: git

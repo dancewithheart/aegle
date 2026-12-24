@@ -75,6 +75,7 @@ addInto conn directories modules = do
   failed <- newIORef False
   -- before Agda loads anything, so that waiting processes stay small
   lockForIndexing conn
+  fillConstants conn
   checked <-
     Index.validate
       Index.Config

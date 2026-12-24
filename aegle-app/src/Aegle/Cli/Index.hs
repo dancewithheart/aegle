@@ -122,6 +122,7 @@ indexInto conn fresh config logger reporter builder = do
   migrate conn
   let mode = if fresh then Fresh else ResumeAccepting legacySettings
   lockForIndexing conn
+  fillConstants conn
   indexed <- prepareBuild conn mode indexSettings
   beginRun conn (Index.checkedLibraries checked)
   Index.runChecked checked (newStore conn) indexed reporter builder

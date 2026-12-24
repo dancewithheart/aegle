@@ -20,6 +20,7 @@ module Aegle.Database.Backend.PostgreSQL
     DanglingExport (..),
     newDbReader,
     migrate,
+    fillConstants,
     ExportedItem (..),
     exportItems,
     lookupItems,
@@ -80,6 +81,31 @@ migrate conn = void do
   flip run conn $ transactionNoRetry ReadCommitted Write do
     traverse runMigration (MigrationInitialization : migrationCmds)
 
+-- | Compute the constants of the statements that were stored without them.
+fillConstants :: Connection -> IO ()
+fillConstants conn = do
+  rows <- orThrow $ flip run conn $ statement () selectRows
+  unless (V.null rows) do
+    let (ids, signatures) = V.unzip rows
+    found <- traverse (either (fail . T.unpack) (pure . encodeConstants) . decodeTerm) signatures
+    orThrow $ flip run conn $ statement (ids, found) updateRows
+    fillConstants conn
+  where
+    selectRows =
+      [vectorStatement|
+        SELECT id :: int8, original_signature :: bytea FROM library_items
+        WHERE constants IS NULL ORDER BY id LIMIT 1000
+      |]
+    updateRows =
+      [resultlessStatement|
+        UPDATE library_items i SET constants = string_to_array(n.constants, ' ')
+        FROM UNNEST ($1 :: int8[], $2 :: text[]) AS n (id, constants) WHERE i.id = n.id
+      |]
+
+-- | Names contain no spaces.
+encodeConstants :: Term -> T.Text
+encodeConstants term = T.unwords $ S.toList $ S.map (encodeQName' . ignoreLibName) $ constants term
+
 --------------------------------------------------------------------------------
 -- Types
 
@@ -96,6 +122,7 @@ data DbLibraryItemRow = DbLibraryItemRow
     resultHeadTop :: Maybe T.Text,
     moduleName :: T.Text,
     position :: Int32,
+    constantNames :: T.Text,
     copyOf :: Maybe T.Text
   }
 
@@ -564,7 +591,7 @@ recordIndexedModule =
   |]
 
 insertManyDefinitions :: Statement (T.Text, [Definition]) ()
-insertManyDefinitions = lmap (\(key, defs) -> unzip14 key (encodeDefinitions defs)) do
+insertManyDefinitions = lmap (\(key, defs) -> addKey key (encodeDefinitions defs)) do
   [resultlessStatement|
     INSERT INTO library_items
       ( canonical_name
@@ -580,8 +607,9 @@ insertManyDefinitions = lmap (\(key, defs) -> unzip14 key (encodeDefinitions def
       , module_name
       , position
       , copy_of
+      , constants
       , source_module )
-    SELECT *, $14 :: text FROM UNNEST
+    SELECT a, b, c, d, e, f, g, h, i, j, k, l, m, string_to_array(n, ' '), $15 :: text FROM UNNEST
       ( $1 :: text[]
       , $2 :: text[] :: kind[]
       , $3 :: bytea[]
@@ -594,11 +622,12 @@ insertManyDefinitions = lmap (\(key, defs) -> unzip14 key (encodeDefinitions def
       , $10 :: text?[]
       , $11 :: text[]
       , $12 :: int[]
-      , $13 :: text?[] )
+      , $13 :: text?[]
+      , $14 :: text[] ) AS u (a, b, c, d, e, f, g, h, i, j, k, l, m, n)
   |]
   where
-    encodeDefinitions = unzip13 . V.map (adapt . encodeDefinition) . V.fromList
-    unzip14 key (a, b, c, d, e, f, g, h, i, j, k, l, m) = (a, b, c, d, e, f, g, h, i, j, k, l, m, key)
+    encodeDefinitions = unzip14 . V.map (adapt . encodeDefinition) . V.fromList
+    addKey key (a, b, c, d, e, f, g, h, i, j, k, l, m, n) = (a, b, c, d, e, f, g, h, i, j, k, l, m, n, key)
     adapt DbLibraryItemRow {..} =
       ( canonicalName,
         kind,
@@ -612,7 +641,8 @@ insertManyDefinitions = lmap (\(key, defs) -> unzip14 key (encodeDefinitions def
         resultHeadTop,
         moduleName,
         position,
-        copyOf
+        copyOf,
+        constantNames
       )
 
 insertManyExports :: Statement (T.Text, [Export]) ()
@@ -656,6 +686,7 @@ encodeDefinition def = DbLibraryItemRow {..}
     moduleName = coerce def.moduleName
     position = fromIntegral def.position
     copyOf = encodeQName <$> def.copyOf
+    constantNames = encodeConstants def.originalSignature
 
 encodeExport :: Export -> DbExportRow
 encodeExport export = DbExportRow {..}
@@ -956,9 +987,9 @@ lookupItems conn name library limit =
       <> (if qualified then "split_part(i.canonical_name, ';', 2)" else "substring(i.canonical_name FROM '[^.]*$')")
       <> " = "
       <> Snippet.param name
-      <> " OR i.canonical_name IN (SELECT canonical_name FROM exports WHERE "
+      <> " OR i.canonical_name = ANY (ARRAY(SELECT canonical_name FROM exports WHERE "
       <> (if qualified then "export_as_qual_ = " else "export_as_unqual = ")
-      <> Snippet.param name <> "))"
+      <> Snippet.param name <> ")))" -- with IN (SELECT ...) PostgreSQL would read the whole table
       <> foldMap (\lib -> " AND split_part(i.canonical_name, ';', 1) = " <> Snippet.param lib) library
       <> " ORDER BY i.canonical_name, i.module_name, i.position, i.id LIMIT "
       <> Snippet.param (fromIntegral limit :: Int64)
@@ -977,60 +1008,23 @@ moduleImporters conn modules =
       |]
 
 -- | The declarations whose statement mentions one of the given constants,
--- written @Module.name@, in insertion order. The database first discards the
--- statements that do not contain the bytes of the name; the others are decoded
--- in batches and checked. At most @limit@ are returned.
+-- written @Module.name@, in insertion order, at most @limit@. A name may be a
+-- re-export or a module copy; statements mention the definition it stands for.
 statementUsers :: Connection -> [T.Text] -> Maybe T.Text -> Int -> IO [QName]
-statementUsers conn names library limit = do
-  targets <- resolve
-  if S.null targets then pure [] else go targets 0 0 []
+statementUsers conn names library limit =
+  orThrow $ flip run conn $ statement () $ dynamicallyParameterized sql (Decoders.rowList (Decoders.column nonNullQNameDec)) False
   where
-    -- A name may be a re-export or a module copy. Statements mention the
-    -- definition it stands for.
-    resolve = orThrow $ flip run conn $ statement () $ dynamicallyParameterized resolveSql decodeTargets False
-    resolveSql =
-      "SELECT DISTINCT coalesce(i.copy_of, i.canonical_name) FROM library_items i"
-        <> " WHERE split_part(i.canonical_name, ';', 2) = ANY ("
+    sql =
+      "SELECT i.canonical_name FROM library_items i WHERE i.constants && ARRAY("
+        <> "SELECT split_part(coalesce(d.copy_of, d.canonical_name), ';', 2) FROM library_items d"
+        <> " WHERE split_part(d.canonical_name, ';', 2) = ANY ("
         <> Snippet.param names
-        <> ") OR i.canonical_name IN (SELECT canonical_name FROM exports WHERE export_as_qual_ = ANY ("
+        <> ") OR d.canonical_name = ANY (ARRAY(SELECT canonical_name FROM exports WHERE export_as_qual_ = ANY ("
         <> Snippet.param names
-        <> "))"
-    decodeTargets = S.fromList . fmap qualified <$> Decoders.rowList (Decoders.column nonNullQNameDec)
-    qualified (QName _ m x) = (m, x)
-
-    go targets lastId found results
-      | found >= limit = pure $ take limit $ concat $ reverse results
-      | otherwise = do
-          rows <- batch targets lastId
-          case rows of
-            [] -> pure $ concat $ reverse results
-            _ -> do
-              let users =
-                    [ user
-                    | (_, user, signature) <- rows,
-                      any ((`S.member` targets) . qualified) (constants signature)
-                    ]
-              go targets (foldl' (\newest (i, _, _) -> max newest i) lastId rows) (found + length users) (users : results)
-
-    batch :: S.Set (ModuleName, Name) -> Int64 -> IO [(Int64, QName, Term)]
-    batch targets lastId = orThrow $ flip run conn $ statement () $ dynamicallyParameterized (batchSql targets lastId) decodeBatch False
-    batchSql targets lastId =
-      "SELECT i.id::int8, i.canonical_name, i.original_signature FROM library_items i WHERE i.id > "
-        <> Snippet.param lastId
+        <> "))))"
         <> foldMap (\lib -> " AND split_part(i.canonical_name, ';', 1) = " <> Snippet.param lib) library
-        <> foldMap (\ts -> " AND " <> parS (orS (mayMention <$> ts))) (NE.nonEmpty (S.toList targets))
-        <> " ORDER BY i.id LIMIT 100"
-    -- @flat@ stores a text as aligned UTF-8 in chunks of at most 255 bytes.
-    mayMention (m, x) = andS (contains (coerce m) NE.:| [contains (coerce x)])
-    contains :: T.Text -> Snippet.Snippet
-    contains text =
-      "position(" <> Snippet.param (BS.take 255 (T.encodeUtf8 text)) <> " IN i.original_signature) > 0"
-    decodeBatch =
-      Decoders.rowList do
-        (,,)
-          <$> Decoders.column (Decoders.nonNullable Decoders.int8)
-          <*> Decoders.column nonNullQNameDec
-          <*> Decoders.column nonNullTermDec
+        <> " ORDER BY i.id LIMIT "
+        <> Snippet.param (fromIntegral limit :: Int64)
 
 -- | The names that contain one of the given parts between underscores, with
 -- the module that exports them and the definition that statements mention.
@@ -1223,8 +1217,8 @@ pqNameToEither = \case
   Qual m x -> Left (QName' m x)
   Unqual x -> Right x
 
-unzip13 ::
-  V.Vector (a, b, c, d, e, f, g, h, i, j, k, l, m) ->
+unzip14 ::
+  V.Vector (a, b, c, d, e, f, g, h, i, j, k, l, m, n) ->
   ( V.Vector a,
     V.Vector b,
     V.Vector c,
@@ -1237,21 +1231,23 @@ unzip13 ::
     V.Vector j,
     V.Vector k,
     V.Vector l,
-    V.Vector m
+    V.Vector m,
+    V.Vector n
   )
-unzip13 xs =
-  ( V.map (\(a, _, _, _, _, _, _, _, _, _, _, _, _) -> a) xs,
-    V.map (\(_, b, _, _, _, _, _, _, _, _, _, _, _) -> b) xs,
-    V.map (\(_, _, c, _, _, _, _, _, _, _, _, _, _) -> c) xs,
-    V.map (\(_, _, _, d, _, _, _, _, _, _, _, _, _) -> d) xs,
-    V.map (\(_, _, _, _, e, _, _, _, _, _, _, _, _) -> e) xs,
-    V.map (\(_, _, _, _, _, f, _, _, _, _, _, _, _) -> f) xs,
-    V.map (\(_, _, _, _, _, _, g, _, _, _, _, _, _) -> g) xs,
-    V.map (\(_, _, _, _, _, _, _, h, _, _, _, _, _) -> h) xs,
-    V.map (\(_, _, _, _, _, _, _, _, i, _, _, _, _) -> i) xs,
-    V.map (\(_, _, _, _, _, _, _, _, _, j, _, _, _) -> j) xs,
-    V.map (\(_, _, _, _, _, _, _, _, _, _, k, _, _) -> k) xs,
-    V.map (\(_, _, _, _, _, _, _, _, _, _, _, l, _) -> l) xs,
-    V.map (\(_, _, _, _, _, _, _, _, _, _, _, _, m) -> m) xs
+unzip14 xs =
+  ( V.map (\(a, _, _, _, _, _, _, _, _, _, _, _, _, _) -> a) xs,
+    V.map (\(_, b, _, _, _, _, _, _, _, _, _, _, _, _) -> b) xs,
+    V.map (\(_, _, c, _, _, _, _, _, _, _, _, _, _, _) -> c) xs,
+    V.map (\(_, _, _, d, _, _, _, _, _, _, _, _, _, _) -> d) xs,
+    V.map (\(_, _, _, _, e, _, _, _, _, _, _, _, _, _) -> e) xs,
+    V.map (\(_, _, _, _, _, f, _, _, _, _, _, _, _, _) -> f) xs,
+    V.map (\(_, _, _, _, _, _, g, _, _, _, _, _, _, _) -> g) xs,
+    V.map (\(_, _, _, _, _, _, _, h, _, _, _, _, _, _) -> h) xs,
+    V.map (\(_, _, _, _, _, _, _, _, i, _, _, _, _, _) -> i) xs,
+    V.map (\(_, _, _, _, _, _, _, _, _, j, _, _, _, _) -> j) xs,
+    V.map (\(_, _, _, _, _, _, _, _, _, _, k, _, _, _) -> k) xs,
+    V.map (\(_, _, _, _, _, _, _, _, _, _, _, l, _, _) -> l) xs,
+    V.map (\(_, _, _, _, _, _, _, _, _, _, _, _, m, _) -> m) xs,
+    V.map (\(_, _, _, _, _, _, _, _, _, _, _, _, _, n) -> n) xs
   )
-{-# INLINE unzip13 #-}
+{-# INLINE unzip14 #-}
