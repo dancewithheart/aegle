@@ -32,7 +32,8 @@ outline Command {..} = do
   -- parts of the name can be modules inside the file.
   let splits = [(T.intercalate "." m, inner) | (m, inner) <- reverse (zip (L.inits parts) (L.tails parts)), not (null m)]
       parts = T.splitOn "." (T.pack target)
-  found <- if isFile then pure [(target, [])] else concat <$> for splits \(m, inner) -> map (,inner) <$> moduleFiles (sources <> roots) m
+  exact <- if isFile then pure [(target, [])] else concat <$> for splits \(m, inner) -> map (,inner) <$> moduleFiles (sources <> roots) m
+  found <- if null exact then map (,[]) <$> partialMatches (sources <> roots) (T.pack target) else pure exact
   case found of
     [] -> die $ "No file or module " <> target
     (path, inner) : _ -> do
@@ -45,6 +46,16 @@ outline Command {..} = do
         T.putStrLn $ T.justifyRight 5 ' ' (T.pack (show e.line)) <> "  " <> T.replicate e.column " " <> (if e.private then "private " else "") <> shorten e.text
       when (null shown) $ hPutStrLn stderr "No declaration matches"
   where
+    -- One module matches a part of a name: show it. Several: list them.
+    partialMatches roots part = do
+      files <- modulesContaining roots part
+      case files of
+        _ : _ : _ -> do
+          hPutStrLn stderr $ show (length files) <> " modules match " <> T.unpack part <> ":"
+          for_ (take 40 files) (T.putStrLn . fst)
+          when (length files > 40) $ hPutStrLn stderr "Only the first 40 are listed"
+          exitWith (ExitFailure 2)
+        _ -> pure (map snd files)
     matches = \x -> any (`T.isInfixOf` x) words
     shorten t = if T.length t > 400 then T.take 400 t <> " …" else t
     -- `open M public using (…) renaming (…)` can have a hundred items

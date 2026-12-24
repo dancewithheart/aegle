@@ -4,6 +4,7 @@ module Aegle.Cli.Scan
     qualifiedName,
     scan,
     moduleFiles,
+    modulesContaining,
     agdaFiles,
 
     -- * Exported for tests
@@ -42,6 +43,20 @@ qualifiedName h = T.intercalate "." (filter (not . T.null) [h.topLevel, h.inner,
 -- | The files of a module below the given directories.
 moduleFiles :: [FilePath] -> T.Text -> IO [FilePath]
 moduleFiles roots m = filterM doesFileExist [root </> T.unpack (T.replace "." "/" m) <.> "agda" | root <- roots]
+
+-- | The modules whose name contains a text, with their files. If the text is
+-- the end of a module name, such as @JetCokernel@ or @Algebra.JetCokernel@,
+-- only these modules are returned. Otherwise case is ignored. Of a module that
+-- occurs in several directories the first file is returned.
+modulesContaining :: [FilePath] -> T.Text -> IO [(T.Text, FilePath)]
+modulesContaining roots part = do
+  files <- concat <$> for roots \root -> map (\path -> (moduleName path, root </> path)) <$> agdaFiles root
+  let modules = nubOrdOn fst files
+      ends = filter ((("." <> part) `T.isSuffixOf`) . ("." <>) . fst) modules
+      inside = filter ((T.toLower part `T.isInfixOf`) . T.toLower . fst) modules
+  pure if null ends then inside else ends
+  where
+    moduleName = T.replace "/" "." . T.pack . dropExtension
 
 -- | The declarations with a name, qualified by all, some or none of its
 -- modules. Of a module that occurs in several directories the first is read.
