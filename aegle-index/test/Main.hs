@@ -153,6 +153,19 @@ tests = testGroup "Aegle.Index"
         Left (DuplicateModules dups) ->
           dups @?= [("Shared", [parseLibName "duplicate-a", parseLibName "duplicate-b"])]
         Right n -> assertFailure $ "indexing succeeded with " <> show n <> " fragments"
+  , testCase "a library that waited for its dependency keeps its place" do
+      dirs <- traverse (getDataFileName . ("test/fixtures/" <>)) ["dependency-base", "dependency-user", "reexports"]
+      started <- newIORef []
+      _ <-
+        Index.index
+          (Index.Config [Index.LibraryConfig Index.None p | p <- dirs] Nothing Nothing False mempty)
+          silentLogger
+          (\e -> case e.step of
+              Index.LibraryStarted _ | e.phase == Index.Collect -> modifyIORef started (e.library :)
+              _ -> pure ())
+          (Foldl.generalize Foldl.length)
+      order <- reverse <$> readIORef started
+      filter (/= "agda-builtins") order @?= ["dependency-base", "dependency-user", "reexports-test"]
   , testCase "configured dependencies are indexed" do
       base <- getDataFileName "test/fixtures/dependency-base"
       user <- getDataFileName "test/fixtures/dependency-user"

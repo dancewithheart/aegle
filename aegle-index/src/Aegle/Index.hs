@@ -183,10 +183,10 @@ dependencyOrder [] = []
 dependencyOrder (builtins : libs) = snd builtins : go libs
   where
     go [] = []
-    go pending = case partition ready pending of
-      (first : others, blocked) -> snd first : go (others ++ blocked)
+    go pending = case break ready pending of
+      (blocked, first : others) -> snd first : go (blocked ++ others)
       -- a dependency cycle: Agda reports it when it matters
-      ([], _) -> map snd pending
+      (_, []) -> map snd pending
       where
         ready (lib, _) =
           all (\dep -> null (findLib' (._libName) dep (map fst pending))) lib._libDepends
