@@ -295,6 +295,9 @@ measured.
 
 | Date | Change | Commit | Before | After | Method |
 |---|---|---|---|---|---|
+| 2026-12-24 | `lean-statements`: search about five million Lean statements, read as text | `2877e2b` | statement text only: 6 of 14 sources first, 7 in the first 50 | common words dropped, file names read: 8 first, 10 in the first 5, 12 in the first 50 | 14 theorems ported earlier, so the source is known; queries written knowing the sources, so optimistic |
+| 2026-12-24 | `lean-statements` starts from the statements when the file name supplies one word | `2877e2b` | 14 queries about 73 s, slowest 38 s | 32 s, slowest 10 s; same ranks | same queries, one run each; the first run also read from disk |
+| 2026-12-24 | `agda-slow` names slow definitions also when the check does not finish | `dc3ac46` | exit 77 or 251 names no definition | names them within 60 s | `PolygonHull`: 31.3 s for the lemma to which Agda's own profile gives 24.8 s |
 | 2026-12-24 | `agda-session solve` tries nearby lemmas, reflexivity under module aliases, and parts of the goal | `e368900` | trial goals 0 of 20; random lemmas 25 of 38 in 283 s | trial goals 8 of 20; random lemmas the same 25 of 38 in 389 s | methods `direct` and `equations`; the changes were made while looking at the trial goals, so only the random lemmas (seeds 71, 72) are an independent test, and they show no gain |
 | 2026-12-24 | `agda-session` prints only instantiated modules for its table of lemmas | `e368900` | 48.9 s | 12.8 s | one goal of `DegreeBudget`, each question timed; the slow version was never released |
 | 2026-12-24 | `find` reads a single letter as a variable, not as the operator `_P_` | `7a227f8` | `All P xs → x ∈ xs → P x` finds nothing | finds `All.lookup` | 37 tests; four queries with other operators give the same results |

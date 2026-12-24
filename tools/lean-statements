@@ -26,6 +26,7 @@ SCOPE = re.compile(r"^(namespace|section|end|noncomputable section|public sectio
 WORD = re.compile(r"[A-Za-z]+|[α-ωΑ-Ω]+|[^\sA-Za-z0-9α-ωΑ-Ω(){}\[\]⦃⦄⟨⟩,.:;_'\"₀-₉ₐ-ₜ⁰-⁹|@!?`#$&%/\\-]")
 PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 ROWS = 20000                                                    # at most this many statements are ranked for each choice of words
+SKIP = {"RamanujanPetersson": "TauCeti/"}                          # an older copy of a repository that is indexed itself
 COMMON = set("fun by type sort prop let in if then else with the of and for at to".split())
 
 
@@ -104,6 +105,7 @@ def add(repos):
         now = {l.split("\t", 1)[1]: l.split()[1] for l in listed}
         for p in subprocess.run(["git", "-C", root, "ls-files", "-mo", "--exclude-standard", "*.lean"], capture_output=True, text=True).stdout.splitlines():
             if (root / p).is_file(): now[p] = hashlib.sha1((root / p).read_bytes()).hexdigest()
+        if repo in SKIP: now = {p: h for p, h in now.items() if not p.startswith(SKIP[repo])}
         old = dict(l.split("\t") for l in psql(f"select path, hash from lean.files where repo = '{repo}'").splitlines())
         gone = [p for p in old if now.get(p) != old[p]]
         new = [(repo, str(root / p), h) for p, h in now.items() if old.get(p) != h and (root / p).is_file()]
