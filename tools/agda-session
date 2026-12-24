@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+"""Ask a running Agda about the holes of a file, without starting Agda again for each question.
+
+  agda-session goals FILE              load FILE; list its holes with goal and context
+  agda-session try FILE HOLE TERM...   check terms against a hole; the file is not changed
+  agda-session infer FILE HOLE TERM    type of a term in the scope of a hole
+  agda-session norm FILE HOLE TERM     normal form of a term in the scope of a hole
+  agda-session solve FILE HOLE         variables, then lemmas from `aegle apply`, then Agda's own search with these hints
+  agda-session auto FILE HOLE [HINT..] Agda's own search only
+  agda-session where FILE              the definition Agda is checking now, also while another command waits
+  agda-session stop FILE               end the session (it ends by itself after 15 minutes without use)
+
+A term accepted here has the right type. It is a proof only after `agda-check.sh` accepts the file.
+One session serves one library (nearest .agda-lib) and one AGDA_DIR. Loading waits for the locks and the free memory that
+agda-check.sh uses. Settings: MEM (heap, default 3G), AGDA, AGDA_FLAGS (default --safe --without-K).
+"""
+import fcntl, hashlib, json, math, os, re, select, signal, socket, subprocess, sys, threading, time
+from pathlib import Path
+
+HOME = Path.home()
+AGDA = os.environ.get("AGDA", str(HOME / ".local/opt/agda/281cb2a545/bin/agda"))
+FLAGS = os.environ.get("AGDA_FLAGS", "--safe --without-K").split()
+MEM = os.environ.get("MEM", "3G")
+SLOTS = Path(os.environ.get("AGDA_SLOT_DIR", "/tmp/agda-slots"))
+IDLE = 900
+HINTS = 12                                                      # more hints make the search of Agda slower
+PROMPT = b"JSON> "
+
+
+def library(f: Path) -> Path:
+    return next((d for d in f.parents if list(d.glob("*.agda-lib"))), f.parent)
+
+
+def quote(s) -> str:
+    return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+
+# ---------------------------------------------------------------------- the process that keeps Agda running
+
+class Agda:
+    def __init__(self, root: Path):
+        self.root, self.state, self.lock = root, {}, threading.Lock()
+        self.table = self.table_of = None
+        self.loaded = None                                      # (file, mtimes) of the last load
+        self.p = subprocess.Popen([AGDA, "--interaction-json", *FLAGS, "+RTS", f"-M{MEM}", "-A64M", "-RTS"], cwd=root,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.buf = b""
+        self.read(lambda d: None)
+
+    def read(self, on):
+        """Pass each answer to `on` until Agda answers the version question that follows every command."""
+        self.p.stdin.write(b'IOTCM "" None Direct Cmd_show_version\n')
+        self.p.stdin.flush()
+        done = [False]
+        while True:
+            *lines, self.buf = self.buf.split(b"\n")
+            for l in lines:
+                try:
+                    while l.startswith(PROMPT):
+                        l = l[len(PROMPT):]
+                    d = json.loads(l)
+                except ValueError:
+                    d = {"kind": "Text", "message": l.decode(errors="replace")}
+                if (d.get("info") or {}).get("kind") == "Version":
+                    done[0] = True
+                else:
+                    on(d)
+            if done[0] and self.buf == PROMPT:
+                self.buf = b""
+                return
+            chunk = os.read(self.p.stdout.fileno(), 1 << 16)
+            if not chunk:
+                raise RuntimeError(f"Agda ended (exit {self.p.wait()}; 251 means that the heap limit {MEM} was reached)")
+            self.buf += chunk
+
+    def command(self, file, cmd, level="None"):
+        out = []
+        def on(d):
+            k = d.get("kind")
+            if k == "HighlightingInfo":
+                for x in (d.get("info") or {}).get("payload", []):
+                    if x["atoms"] == ["typechecks"]:
+                        self.state["at"] = x["range"][0]
+            elif k == "RunningInfo":
+                self.state.update(module=d["message"].strip(), at=None)
+            else:
+                out.append(d)
+        self.state = {"since": time.time(), "module": None, "at": None, "file": str(file)}
+        try:
+            self.p.stdin.write(f"IOTCM {quote(file)} {level} Direct ({cmd})\n".encode())
+            self.read(on)
+        finally:
+            self.state = {}
+        return out
+
+    def load(self, file: Path):
+        stamp = (str(file), file.stat().st_mtime_ns)
+        if self.loaded and self.loaded[0] == stamp:
+            return self.loaded[1]
+        SLOTS.mkdir(exist_ok=True)
+        key = subprocess.run(["md5sum"], input=f"{self.root}\n", text=True, capture_output=True).stdout[:12]
+        with open(SLOTS / f"tree.{key}.lock", "w") as tree, open(SLOTS / "deps.lock", "w") as deps:
+            self.state = {"since": time.time(), "module": "waiting for another check in this library, or for memory", "at": None}
+            fcntl.flock(tree, fcntl.LOCK_EX)
+            fcntl.flock(deps, fcntl.LOCK_SH)
+            while available_kb() < 2097152:                     # the heap limit bounds what this process may still take
+                time.sleep(1)
+            out = self.command(file, f"Cmd_load {quote(file)} []", "Interactive")
+        if stamp != self.table_of:                              # a reload after Agda filled a hole keeps the table
+            self.table, self.table_of = None, stamp
+        self.loaded = (stamp, out)
+        return out
+
+    def serve(self, q):
+        file = Path(q["file"])
+        op, hole, args = q["op"], q.get("hole"), q.get("args", [])
+        t = time.time()
+        out = self.load(file)
+        r = {"load": round(time.time() - t, 2)}
+        info = [d["info"] for d in out if d.get("kind") == "DisplayInfo"]
+        errors = [message(i) for i in info if i.get("kind") == "Error"]
+        points = [p for d in out if d.get("kind") == "InteractionPoints" for p in d["interactionPoints"]]
+        if errors:
+            self.loaded = None
+            return {**r, "error": errors[-1]}
+        ids = [p["id"] if isinstance(p, dict) else p for p in points]
+        if op == "goals":
+            r["goals"] = [self.goal(file, i) for i in ids]
+            for g, p in zip(r["goals"], points):
+                if isinstance(p, dict) and p.get("range"):
+                    g["line"] = p["range"][0]["start"]["line"]
+            return r
+        if hole not in ids:
+            return {**r, "error": f"no hole {hole}; the file has {ids}"}
+        if op == "context":
+            r["goal"] = self.goal(file, hole)
+        elif op == "try":
+            r["results"] = [self.check(file, hole, a) for a in args]
+        elif op == "premises":
+            r["premises"] = self.premises(file, hole, args)
+        elif op == "scope":                                     # the qualified names that each name stands for
+            r["scope"] = {a: re.findall(r"^\s*\* .*? (\S+) brought into scope", answer(self.command(file, f"Cmd_why_in_scope {hole} noRange {quote(a)}")), re.M) for a in args}
+        elif op in ("infer", "norm"):
+            c = (f"Cmd_infer Simplified {hole} noRange {quote(args[0])}" if op == "infer"
+                 else f"Cmd_compute DefaultCompute {hole} noRange {quote(args[0])}")
+            r["answer"] = answer(self.command(file, c))
+        elif op == "auto":
+            o = self.command(file, f"Cmd_autoOne Simplified {hole} noRange {quote(' '.join(args))}")
+            given = [d["giveResult"].get("str") or "(accepted, Agda did not print the term)" for d in o if d.get("kind") == "GiveAction"]
+            r["found" if given else "message"] = given[0] if given else answer(o)
+            if given:
+                self.loaded = None                              # Agda has filled the hole in its own state
+        r["time"] = round(time.time() - t, 2)
+        return r
+
+    def premises(self, file, i, hidden=()):
+        """Names in scope ranked by the symbols that their conclusion shares with the goal; rare symbols count more."""
+        if self.table is None:                                  # once per load: opened names, then the imported modules
+            self.table, self.asked = {}, set()
+            text = file.read_text()
+            relations = [x for x in RELATIONS if x.strip("_") in text]
+            for q in relations:
+                for d in self.command(file, f"Cmd_search_about_toplevel AsIs {quote(q)}"):
+                    for x in d.get("info", {}).get("results", []):
+                        self.table[x["name"]] = x["term"]
+            for q in sorted(module_names(text)):
+                for d in self.command(file, f"Cmd_show_module_contents AsIs {i} noRange {quote(q)}"):
+                    for x in d.get("info", {}).get("contents", []):
+                        self.table.setdefault(f"{q}.{x['name']}", x["term"])
+            self.arity = {n: explicit(t) for n, t in self.table.items()}
+            self.table = {n: conclusion(t) for n, t in self.table.items()}
+        g = self.goal(file, i)
+        want = symbols(conclusion(g["type"])) - {e["name"] for e in g["context"]}
+        for w in want - self.asked:                             # lemmas about other relations than the listed ones
+            self.asked.add(w)
+            for q in (w, f"_{w}_"):
+                for d in self.command(file, f"Cmd_search_about_toplevel AsIs {quote(q)}"):
+                    for x in d.get("info", {}).get("results", []):
+                        self.arity.setdefault(x["name"], explicit(x["term"]))
+                        self.table.setdefault(x["name"], conclusion(x["term"]))
+        count = {}
+        for c in self.table.values():
+            for x in symbols(c):
+                count[x] = count.get(x, 0) + 1
+        weight = lambda x: 1 / (1 + math.log(1 + count.get(x, 0)))
+        score = {}
+        for n, c in self.table.items():
+            have = symbols(c)
+            if have & want and n.rsplit(".", 1)[-1] not in hidden:
+                score[n] = sum(map(weight, have & want)) - 0.2 * sum(map(weight, (have - want) & count.keys() - VARIABLE(have)))
+        best = []
+        for n in sorted(score, key=lambda n: (-score[n], len(n))):
+            if len(best) == PREMISES:
+                break
+            known = answer(self.command(file, f"Cmd_why_in_scope {i} noRange {quote(n)}"))
+            if known and "is not in scope" not in known:         # a name declared below the hole would spoil every hint
+                best.append([n, *self.arity[n]])
+        return best
+
+    def goal(self, file, i):
+        g = next((d["info"]["goalInfo"] for d in self.command(file, f"Cmd_goal_type_context Instantiated {i} noRange \"\"")
+                  if d.get("kind") == "DisplayInfo" and "goalInfo" in d["info"]), {})
+        return {"hole": i, "type": g.get("type"),
+                "context": [{"name": e["reifiedName"], "type": e["binding"], "inScope": e.get("inScope", True)} for e in g.get("entries", [])]}
+
+    def check(self, file, i, term):
+        t = time.time()
+        o = self.command(file, f"Cmd_goal_type_context_check Simplified {i} noRange {quote(term)}")
+        g = next((d["info"]["goalInfo"] for d in o if d.get("kind") == "DisplayInfo" and "goalInfo" in d["info"]), None)
+        r = {"term": term, "time": round(time.time() - t, 2)}
+        if g is None:
+            return {**r, "status": "rejected", "message": answer(o)}
+        e = g.get("typeAux", {}).get("term", "")
+        return {**r, "status": "open" if re.search(r"(^|[\s(.{])_[^\s()]*_?\d+|\?", str(e)) else "accepted", "elaborated": e}
+
+
+RELATIONS = ["_≡_", "_≈_", "_≤_", "_<_", "_∣_", "_∈_", "_↭_", "_⊆_", "_≢_", "_≥_", "_>_", "_⇔_"]
+PREMISES = 24
+
+
+def symbols(t):
+    """Words and operators of a printed type; module prefixes, brackets and binders carry no information."""
+    return {w for x in re.findall(r"[^\s(){}⦃⦄;,]+", t) for w in [(x.rsplit(".", 1)[-1] or x).strip("_")] if w not in ("→", ":", "λ", "∀", "=", "")}
+
+
+def VARIABLE(xs):
+    return {x for x in xs if re.fullmatch(r"[a-zA-Z][₀-₉′']*\d*", x)}
+
+
+def conclusion(t):
+    """The part after the last arrow outside brackets."""
+    depth, start = 0, 0
+    for k, c in enumerate(t):
+        depth += (c in "({⦃") - (c in ")}⦄")
+        if c == "→" and depth == 0:
+            start = k + 1
+    return t[start:]
+
+
+def explicit(t):
+    """How many explicit arguments a printed type takes: smallest and largest number to try."""
+    depth, n, part = 0, 0, ""
+    for c in t:
+        if c == "→" and depth == 0:
+            p = part.strip()
+            n += 0 if p.startswith(("{", "⦃")) and not p.count("(") else sum(len(g.split()) for g in re.findall(r"\(([^():]+) :", p)) or 1
+            part = ""
+            continue
+        depth += (c in "({⦃") - (c in ")}⦄")
+        part += c
+    named = re.match(r"\s*(Commutative|Associative|\w*Identity|\w*Zero|Reflexive|Symmetric|Transitive|\S*Distrib\S*|Involutive|Injective)\b", part)
+    return (0, 3) if named else (n, n)
+
+
+def module_names(text):
+    out = {m[2] or m[1] for m in re.finditer(r"(?m)^\s*import\s+([^\s()]+)(?:[ \t]+as[ \t]+([^\s()]+))?", text)}
+    out |= {m[1] for m in re.finditer(r"(?m)^\s*(?:private\s+)?module\s+([^\s()]+)[^\n]*=\s*\S", text)}
+    out |= {m[1] for m in re.finditer(r"(?m)^\s*open\s+import\s+\S+[ \t]+as[ \t]+([^\s()]+)", text)}
+    return out - {"_"}
+
+
+def available_kb():
+    return int(re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())[1])
+
+
+def message(info):
+    e = info.get("error") or {}
+    return e.get("message") or info.get("message") or json.dumps(info, ensure_ascii=False)[:2000]
+
+
+def answer(out):
+    for d in out:
+        if d.get("kind") == "DisplayInfo":
+            i = d["info"]
+            g = i.get("goalInfo", i)
+            return g.get("expr") or i.get("info") or i.get("message") or message(i)
+    return ""
+
+
+def daemon(root: Path, path: str):
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(path); os.chmod(path, 0o600); s.listen(8)
+    try:
+        agda, last, busy = Agda(root), time.time(), [0]
+        def handle(c):
+            with c, c.makefile("rw") as f:
+                q = json.loads(f.readline())
+                if q["op"] == "stop":
+                    f.write("{}\n"); f.flush(); os.unlink(path); agda.p.kill(); os._exit(0)
+                if q["op"] == "where":
+                    r = dict(agda.state)
+                else:
+                    busy[0] += 1
+                    try:
+                        with agda.lock:
+                            r = agda.serve(q)
+                    except Exception as e:                      # do not reuse a session with an unread answer
+                        r = {"error": f"{type(e).__name__}: {e}; the session is restarted at the next command"}
+                        agda.p.kill(); agda.p.wait()
+                    busy[0] -= 1
+                f.write(json.dumps(r, ensure_ascii=False) + "\n"); f.flush()
+            if agda.p.poll() is not None:
+                os.path.exists(path) and os.unlink(path); os._exit(1)
+        while busy[0] or time.time() - last < IDLE:
+            if select.select([s], [], [], 5)[0]:
+                threading.Thread(target=handle, args=(s.accept()[0],), daemon=True).start(); last = time.time()
+            elif busy[0]:
+                last = time.time()
+    finally:
+        os.path.exists(path) and os.unlink(path)
+        agda.p.kill()
+
+
+# ---------------------------------------------------------------------- the command
+
+def ask(root: Path, q, start=True):
+    key = hashlib.sha256(f"{root} {os.environ.get('AGDA_DIR')} {AGDA} {FLAGS}".encode()).hexdigest()[:16]
+    path = f"{os.environ.get('XDG_RUNTIME_DIR', '/tmp')}/agda-session-{key}"
+    for i in range(100):
+        s = socket.socket(socket.AF_UNIX)
+        try:
+            s.connect(path)
+        except OSError:
+            if not start:
+                return None
+            if i == 0:
+                os.path.exists(path) and os.unlink(path)
+                subprocess.Popen([sys.executable, os.path.realpath(__file__), "--serve", str(root), path], start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(0.1)
+            continue
+        with s, s.makefile("rw") as f:
+            f.write(json.dumps(q) + "\n"); f.flush()
+            return json.loads(f.readline() or '{"error": "the session ended"}')
+    raise SystemExit("agda-session: no session could be started")
+
+
+def lemmas(goal, limit):
+    """Lemmas that `aegle apply` finds from the goal and the assumptions in scope, best first."""
+    tool = Path(os.path.realpath(__file__)).with_name("aegle-local")
+    flat = lambda t: " ".join(t.split())
+    have = [x for e in goal["context"] if e["inScope"] for x in ("--have", flat(e["type"]))]
+    for h in ([have, []] if have else [[]]):                     # an assumption that aegle cannot read must not end the search
+        p = subprocess.run([str(tool), "apply", flat(goal["type"]), *h, "--json", "--limit", str(limit)],
+                           capture_output=True, text=True, timeout=30)
+        try:
+            return [x for x in json.loads(p.stdout)["results"] if not x["name"].startswith("Agda.Builtin")]
+        except (ValueError, KeyError):
+            continue
+    return []
+
+
+def solve(root, file, hole, hidden=(), arms=("auto", "direct", "hints", "equations"), outside=True):
+    """Cheap steps first. Only names in scope are tried; `aegle apply` is asked at the end for lemmas to import."""
+    t = time.time()
+    def step(op, *args):
+        return ask(root, {"op": op, "file": file, "hole": hole, "args": list(args)})
+    r = step("context")
+    if "error" in r:
+        return r
+    goal = r["goal"]
+    out = {"goal": goal, "seconds": {}}
+    scope = [e["name"] for e in goal["context"] if e["inScope"]]
+    premises = []
+    def attempt(arm):
+        nonlocal premises
+        if arm != "auto" and not premises:
+            premises = step("premises", *hidden).get("premises", [])
+        if arm == "auto":
+            return step("auto").get("found")
+        if arm == "direct":                                     # a variable, a solver, a lemma with inferred arguments
+            solvers = [n for n in ("solve-∀", "ℕ-solve-∀") if n in Path(file).read_text()]
+            terms = [*(p + "refl" for p in ("", "PE.", "E.", "P.", "Eq.", "≡.")), *scope, *solvers, *(" ".join([n, *["_"] * k]) for n, a, b in premises for k in range(a, b + 1))]
+            res = step("try", *terms).get("results", [])
+            return next((x["term"] for x in res if x["status"] == "accepted"), None)
+        glue = step("scope", *(p + n for n in ("sym", "trans") for p in ("", "PE.", "E.", "P.", "Eq."))).get("scope", {})
+        glue = [n for n, where in glue.items() if where] if arm == "equations" else []
+        if arm == "equations":                                  # the same lemmas from right to left
+            flip = [f"{g} ({' '.join([n, *['_'] * k])})" for g in glue if g.endswith("sym") for n, a, b in premises for k in range(a, b + 1)]
+            res = step("try", *flip).get("results", [])
+            found = next((x["term"] for x in res if x["status"] == "accepted"), None)
+            if found:
+                return found
+        names = [n for n, *_ in premises]
+        for hints in [names[:6], *([n] for n in names[:HINTS]), names[:HINTS]]:
+            found = step("auto", *glue, *hints).get("found")
+            if found:
+                return found
+    for arm in arms:
+        t1 = time.time()
+        found = attempt(arm)
+        out["seconds"][arm] = round(time.time() - t1, 2)
+        if found:
+            out.update(found=found, by=arm)
+            break
+    else:
+        out["premises"] = [n for n, *_ in premises]
+        if outside:
+            t1 = time.time()
+            out["import"] = [{k: x[k] for k in ("name", "missing", "usedAssumptions")} for x in lemmas(goal, 40)
+                             if x["usedAssumptions"] or symbols(x["proves"]) & symbols(goal["type"]) - set("≡≈≤<")][:8]
+            out["seconds"]["aegle"] = round(time.time() - t1, 2)
+    out["seconds"]["total"] = round(time.time() - t, 2)
+    return out
+
+
+def main():
+    a = sys.argv[1:]
+    if a[:1] == ["--serve"]:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        return daemon(Path(a[1]), a[2])
+    if len(a) < 2 or a[0] not in ("goals", "context", "premises", "try", "infer", "norm", "solve", "auto", "where", "stop"):
+        raise SystemExit(__doc__)
+    op, file = a[0], Path(a[1]).resolve()
+    root = library(file)
+    if op in ("where", "stop"):
+        r = ask(root, {"op": op, "file": str(file)}, start=False)
+        if op == "where" and r and r.get("at") and r.get("module"):
+            m = re.search(r"\((/.*?)\)\.?$", r["module"])
+            src = Path(m[1] if m else r["file"]).read_text()
+            line = src.count("\n", 0, r["at"] - 1) + 1
+            r = {"seconds": round(time.time() - r["since"]), "module": r["module"], "line": line, "source": src.split("\n")[line - 1]}
+    elif op == "solve":
+        r = solve(root, str(file), int(a[2]))
+    else:
+        r = ask(root, {"op": op, "file": str(file), "hole": int(a[2]) if op != "goals" else None, "args": a[3:]})
+    print(json.dumps(r, ensure_ascii=False, indent=1))
+    sys.exit(1 if r and "error" in r else 0)
+
+
+if __name__ == "__main__":
+    main()
