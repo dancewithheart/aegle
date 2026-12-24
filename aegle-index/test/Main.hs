@@ -6,6 +6,7 @@ import Aegle.Core.Term qualified as Core
 import Aegle.Database.Backend qualified as DB
 import Aegle.Index qualified as Index
 import Aegle.Index.Dependencies
+import Aegle.Index.Metadata (Graph (..), Row (..), closureKey)
 import Control.Foldl qualified as Foldl
 import Data.IORef
 import Data.List (isInfixOf, isSuffixOf, nub)
@@ -179,6 +180,15 @@ tests = testGroup "Aegle.Index"
             assertBool "8380415 is a constant" $ "8380415" `isInfixOf` sig
             assertBool "the signature is small" $ length sig < 10_000
           sigs -> assertFailure $ "unexpected signatures: " <> show (map (take 200) sigs)
+  , testCase "an unknown module below many import paths gives no key at once" do
+      -- 2^60 paths lead from the top to the unknown module
+      let name side i = T.pack (side : show (i :: Int))
+          row i = Row {sourceHash = 0, imports = if i == 0 then ["unknown"] else [name 'a' (i - 1), name 'b' (i - 1)], collected = Nothing}
+          rows = M.fromList [(name side i, row i) | i <- [0 .. 60], side <- "ab"]
+          key known = fst $ closureKey (Graph {nodes = 1 <$ rows', rows = rows'}) mempty (name 'a' 60)
+            where rows' = known <> rows
+      isNothing (key mempty) @?= True
+      isJust (key (M.singleton "unknown" (Row {sourceHash = 0, imports = [], collected = Nothing}))) @?= True
   , testCase "import-only files are recorded without typechecking" do
       fixture <- getDataFileName "test/fixtures/import-barrel"
       events <- newIORef []

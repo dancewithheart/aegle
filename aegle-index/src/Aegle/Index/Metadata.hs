@@ -87,14 +87,14 @@ closureKey :: Graph -> M.Map T.Text Hash -> T.Text -> (Maybe Hash, M.Map T.Text 
 closureKey graph memo m = case M.lookup m memo of
   Just key -> (Just key, memo)
   Nothing -> case (M.lookup m graph.nodes, M.lookup m graph.rows) of
-    (Just node, Just row) ->
-      let (memo', keys) = mapAccumL visit memo row.imports
-          visit acc i = case closureKey graph acc i of (k, acc') -> (acc', k)
-       in case sequence keys of
-            Just ks ->
-              let key = combineHashes (node : ks)
-               in (Just key, M.insert m key memo')
-            Nothing -> (Nothing, memo')
+    (Just node, Just row) -> go memo [] row.imports
+      where
+        go acc ks [] = let key = combineHashes (node : reverse ks) in (Just key, M.insert m key acc)
+        go acc ks (i : is) = case closureKey graph acc i of
+          (Just k, acc') -> go acc' (k : ks) is
+          -- Failures are not memoised, since a row can be added later. Going
+          -- on would visit every path to the unknown module.
+          (Nothing, acc') -> (Nothing, acc')
     _ -> (Nothing, memo)
 
 -- | A module and its transitive imports.
