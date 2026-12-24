@@ -295,6 +295,7 @@ measured.
 
 | Date | Change | Commit | Before | After | Method |
 |---|---|---|---|---|---|
+| 2026-12-24 | `find`: indexes on the parts of names, one parallel scan, concurrent decoding | aegle `89f6933` | 1.3–5.8 s | 0.9–2.5 s, the same results | seven patterns on the index of 171,000 definitions, one run each, two or fewer Agda checks running; the version before already had the new database indexes |
 | 2026-12-24 | The active index covers agda-unimath, agda-categories, agda-hott, agda-stdlib-classes and agda-stdlib-meta | aegle `09f30a2` | 100,687 definitions; `lookup ⊔-comm` and the composition of natural transformations gave nothing | about 171,000 definitions; both found. `find` is slower: 2.2–7.3 s against 1.4–5.8 s | index built from interfaces in 54 min (last run, resumed); definitions counted per module in both; four patterns, two runs each |
 | 2026-12-24 | `add` and `index` stop computing a module key at the first import without a record | aegle `1bba68a` | adding `ModPExample` had not finished after 4 min, and held the queue of all agents | 12 s for a call with three such modules | one trial with the old version, one with the new, on a copy of the metadata; two of the three were already indexed by then; regression test with 2^60 import paths |
 | 2026-12-24 | The Lean search and the way modules reach the index are described in both `AGENTS.md` | ATG `2e4e868`, `b24e8cb` | 0 calls of `lean-statements` in the ATG transcripts of a day | to be counted after a day | a tool that is not in the agents' instructions is not used |
