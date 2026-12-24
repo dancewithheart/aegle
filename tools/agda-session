@@ -25,6 +25,7 @@ SLOTS = Path(os.environ.get("AGDA_SLOT_DIR", "/tmp/agda-slots"))
 IDLE = 900
 QUESTION = float(os.environ.get("QUESTION", 10))                 # seconds for one question about a hole
 BATCH = float(os.environ.get("BATCH", 30))                       # seconds for the terms of one `try`
+ARM = float(os.environ.get("ARM", 45))                           # seconds for one way to solve a goal
 HINTS = 12                                                      # more hints make the search of Agda slower
 PROMPT = b"JSON> "
 
@@ -151,11 +152,14 @@ class Agda:
             r["goal"] = self.goal(file, hole)
             p = next(p for p in points if (p["id"] if isinstance(p, dict) else p) == hole)
             if isinstance(p, dict) and p.get("range"):
-                r["enclosing"] = enclosing(file.read_text(), p["range"][0]["start"]["line"])
+                text, line = file.read_text(), p["range"][0]["start"]["line"]
+                r["enclosing"] = enclosing(text, line)
+                r["near"] = [x for x in declared(text, line) if x[0] not in r["enclosing"]]
+                r["refl"] = [f"{m}{n}" for m in ("", *(f"{m}." for m in sorted(module_names(text)))) for n in ("refl", "≈-refl", "≤-refl", "solve-∀")]
         elif op == "try":
             r["results"] = []
             for a in args:
-                late = time.time() - t > BATCH
+                late = time.time() - t > q.get("seconds", BATCH)
                 r["results"].append({"term": a, "status": "skipped", "time": 0} if late else self.check(file, hole, a))
         elif op == "premises":
             r["premises"] = self.premises(file, hole, args)
@@ -189,6 +193,12 @@ class Agda:
                     for x in d.get("info", {}).get("contents", []):
                         self.table.setdefault(f"{q}.{x['name']}", x["term"])
             self.arity = {n: explicit(t) for n, t in self.table.items()}
+            for q, names in opened(text):                       # their printed types still show the parameters of the module
+                for d in self.command(file, f"Cmd_show_module_contents AsIs {i} noRange {quote(q)}"):
+                    for x in d.get("info", {}).get("contents", []):
+                        if x["name"] not in self.table and (names is None or x["name"] in names):
+                            self.table[x["name"]] = x["term"]
+                            self.arity[x["name"]] = (0, min(explicit(x["term"])[1], 5))
             self.table = {n: conclusion(t) for n, t in self.table.items()}
         g = self.goal(file, i)
         want = symbols(conclusion(g["type"])) - {e["name"] for e in g["context"]}
@@ -240,6 +250,7 @@ class Agda:
 
 RELATIONS = ["_≡_", "_≈_", "_≤_", "_<_", "_∣_", "_∈_", "_↭_", "_⊆_", "_≢_", "_≥_", "_>_", "_⇔_"]
 PREMISES = 24
+NEAR = 60                                                       # names declared above the hole
 LAW = re.compile(r"\b(Commutative|Associative|\w*Identity|\w*Zero|\w*Inverse|Idempotent|Reflexive|Symmetric|Transitive|Involutive|Injective)\b|Distributes")
 PREFIXES = ("", "PE.", "E.", "P.", "Eq.", "≡.")               # usual names for PropositionalEquality
 
@@ -291,6 +302,20 @@ def contexts(side):
     return out[:150]
 
 
+def parts(goal):
+    """Numbers and applications in the last type of a goal, which can be arguments of a lemma."""
+    out, depth, part = [], 0, []
+    for t in re.findall(r"[(){}]|[^\s(){}]+", goal) + ["≡"]:
+        if depth == 0 and t in ("≡", "≈", "≤", "<", "→", "+", "*", "∸", "-", "∣"):
+            out.append(" ".join(part))
+            part = [] if t in ("≡", "≈", "≤", "<", "→") else part + [t]
+            continue
+        depth += (t in "({") - (t in ")}")
+        part.append(t)
+    out += re.findall(r"(?<!\S)\d+(?!\S)", goal.replace("(", " ").replace(")", " "))
+    return [x if re.fullmatch(r"\S+", x) else f"({x})" for x in dict.fromkeys(out) if x and ":" not in x]
+
+
 def sides(goal):
     """Both sides of an equation _≡_, or None."""
     depth = 0
@@ -314,10 +339,36 @@ def enclosing(text, line):
     return out
 
 
+def declared(text, line):
+    """Names with a signature above a line, nearest first, and their numbers of explicit arguments. Agda's search by symbols
+    covers the top level only, so it misses the lemmas of the parametrised module around the hole."""
+    above = "\n".join(text.split("\n")[:line - 1])
+    out = {}
+    for m in re.finditer(r"(?m)^( *)([^\s(){};]+(?: [^\s(){};:]+)*) : (.*(?:\n\1 +.*)*)", above):
+        for n in m[2].split():
+            if n not in ("field", "module", "data", "record", "open", "--", "infix", "infixl", "infixr"):
+                out.pop(n, None)
+                out[n] = explicit(" ".join(re.sub(r"--.*", "", m[3]).split()))
+    return [[n, *k] for n, k in reversed(out.items())][:NEAR]
+
+
+def opened(text):
+    """Modules opened after the header, with the names in `using`, or None for all names.
+
+    The search by symbols finds the names of a module without arguments, and printing a large module takes seconds."""
+    out = []
+    for m in re.finditer(r"(?m)^( *)open (import )?([^\s()]+)(.*(?:\n\1 +.*)*)", text):
+        if m[2] and not re.match(r"\s*(?!using|renaming|hiding|public|as\b|--)\S", m[4]):
+            continue
+        u = re.search(r"using\s*\(([^()]*)\)", m[4])
+        out.append((m[3], [x.strip() for x in u[1].split(";") if not x.strip().startswith("module ")] if u else None))
+    return out
+
+
 def module_names(text):
-    out = {m[2] or m[1] for m in re.finditer(r"(?m)^\s*import\s+([^\s()]+)(?:[ \t]+as[ \t]+([^\s()]+))?", text)}
+    out = {m[2] or m[1] for m in re.finditer(r"(?m)^\s*import\s+([^\s()]+)(?:(?:[ \t][^\n]*?)?[ \t]as[ \t]+([^\s()]+))?", text)}
     out |= {m[1] for m in re.finditer(r"(?m)^\s*(?:private\s+)?module\s+([^\s()]+)[^\n]*=\s*\S", text)}
-    out |= {m[1] for m in re.finditer(r"(?m)^\s*open\s+import\s+\S+[ \t]+as[ \t]+([^\s()]+)", text)}
+    out |= {m[1] for m in re.finditer(r"(?m)^\s*open\s+import\s+\S+(?:[ \t][^\n]*?)?[ \t]as[ \t]+([^\s()]+)", text)}
     return out - {"_"}
 
 
@@ -415,15 +466,21 @@ def lemmas(goal, limit):
 def solve(root, file, hole, hidden=(), arms=("auto", "direct", "hints", "equations", "rewrite"), outside=True):
     """Cheap steps first. Only names in scope are tried; `aegle apply` is asked at the end for lemmas to import."""
     t = time.time()
+    end = t + ARM
     def step(op, *args):
-        return ask(root, {"op": op, "file": file, "hole": hole, "args": list(args)})
+        return ask(root, {"op": op, "file": file, "hole": hole, "args": list(args), "seconds": min(BATCH, end - time.time())})
     r = step("context")
     if "error" in r:
         return r
-    goal, hidden = r["goal"], [*hidden, *r.get("enclosing", [])]
+    goal, hidden, refl = r["goal"], [*hidden, *r.get("enclosing", [])], r.get("refl", [])
+    near = [x for x in r.get("near", []) if x[0] not in hidden]
     out = {"goal": goal, "seconds": {}}
     scope = [e["name"] for e in goal["context"] if e["inScope"]]
     premises = []
+    given = parts(" ".join(goal["type"].split()))
+    nearest = [e["name"] for e in reversed(goal["context"]) if e["inScope"] and not re.search(r"\bLevel$|^Set\b", e["type"])]
+    taken = explicit(" ".join(goal["type"].split()))[1]         # a goal P → Q can be a lemma without its last arguments
+    counts = lambda a, b: range(max(0, a - taken), b + 1)
     def first(shapes, budget=400):
         """The first accepted term. Where Agda cannot infer the arguments `_`, variables in scope are tried for them."""
         res = step("try", *(wrap(" ".join([n, *["_"] * k])) for wrap, n, k in shapes)).get("results", [])
@@ -433,19 +490,17 @@ def solve(root, file, hole, hidden=(), arms=("auto", "direct", "hints", "equatio
         more = []
         for (wrap, n, k), x in zip(shapes, res):
             if x["status"] == "open" and k:
-                more += [wrap(" ".join([n, *a])) for a in itertools.islice(itertools.product(scope, repeat=k), 64)]
+                for own, most in ((nearest[:6 if k < 3 else 4], 64), (given[:6], 36 if k < 3 else 0)):
+                    more += [wrap(" ".join([n, *a])) for a in itertools.islice(itertools.product(own, repeat=k), most)]
         res = step("try", *more[:budget]).get("results", [])
         return next((x["term"] for x in res if x["status"] == "accepted"), None)
     def attempt(arm):
-        nonlocal premises
-        if arm != "auto" and not premises:
-            premises = step("premises", *hidden).get("premises", [])
         if arm == "auto":
             return step("auto").get("found")
         if arm == "direct":                                     # a variable, a solver, a lemma with inferred arguments
             solvers = [n for n in ("solve-∀", "ℕ-solve-∀") if n in Path(file).read_text()]
-            plain = [*(p + "refl" for p in PREFIXES), *scope, *solvers]
-            return first([(str, n, 0) for n in plain] + [(str, n, k) for n, a, b in premises for k in range(a, b + 1)])
+            plain = list(dict.fromkeys([*scope, *(p + "refl" for p in PREFIXES), *solvers, *refl]))
+            return first([(str, n, 0) for n in plain] + [(str, n, k) for n, a, b in [*near, *premises] for k in counts(a, b)])
         if arm == "rewrite":                                    # cong (λ z → C) (lemma …), if both sides have the form C
             both = sides(" ".join(goal["type"].split()))
             cong = next((n for n, w in step("scope", *(p + "cong" for p in PREFIXES)).get("scope", {}).items() if w), None)
@@ -468,11 +523,17 @@ def solve(root, file, hole, hidden=(), arms=("auto", "direct", "hints", "equatio
                 return found
         names = [n for n, *_ in premises]
         for hints in [names[:6], *([n] for n in names[:HINTS]), names[:HINTS]]:
+            if time.time() > end:
+                return None
             found = step("auto", *glue, *hints).get("found")
             if found:
                 return found
     for arm in arms:
         t1 = time.time()
+        end = t1 + ARM
+        if arm != "auto" and not premises:
+            premises = step("premises", *hidden).get("premises", [])
+            end = time.time() + ARM
         found = attempt(arm)
         out["seconds"][arm] = round(time.time() - t1, 2)
         if found:

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""How many short lemmas of a library can agda-session prove again?   agda-session-bench.py LIBRARY_SRC WORKDIR COUNT SEED
+"""How many short lemmas of a library can agda-session prove again?   agda-session-bench.py LIBRARY_SRC WORKDIR COUNT SEED [ARMS]
+
+AGDA_SESSION names another version of agda-session to measure; use the same seed and another WORKDIR to compare the two.
 
 One-line proofs are drawn at random, each is replaced by a hole in a copy of its module, and the search does not get the
 lemma itself, nor any lemma of the same short name. The goals are written to WORKDIR/goals.json before anything is solved.
 """
-import importlib.machinery, importlib.util, json, random, re, sys, time
+import importlib.machinery, importlib.util, json, os, random, re, sys, time
 from pathlib import Path
-l = importlib.machinery.SourceFileLoader("session", str(Path(__file__).with_name("agda-session")))
+l = importlib.machinery.SourceFileLoader("session", os.environ.get("AGDA_SESSION") or str(Path(__file__).with_name("agda-session")))
 S = importlib.util.module_from_spec(importlib.util.spec_from_loader("session", l)); l.exec_module(S)
 src, work, count, seed = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), int(sys.argv[3]), int(sys.argv[4])
 r = random.Random(seed); (work / "src").mkdir(parents=True, exist_ok=True)
@@ -29,7 +31,7 @@ for f in files:
     (work / "src" / f"{name}.agda").write_text(re.sub(rf"(?m)^module {re.escape(mod)}\b", f"module {name}", t[:m.start(4)] + "{!!}" + t[m.end(4):]))
     goals.append({"file": name, "module": mod, "lemma": m[1], "statement": m[2], "proof": m[4]})
 (work / "goals.json").write_text(json.dumps(goals, ensure_ascii=False, indent=1))
-ARMS = ("auto", "direct", "hints", "equations", "rewrite")
+ARMS = tuple(sys.argv[5].split(",")) if len(sys.argv) > 5 else ("auto", "direct", "hints", "equations", "rewrite")
 for g in goals:
     f = work / "src" / f"{g['file']}.agda"
     t = time.time(); q = S.ask(work, {"op": "goals", "file": str(f)}); g["load"] = round(time.time() - t, 1)
