@@ -50,6 +50,7 @@ import Data.Map.Strict qualified as M
 import Data.Set qualified as S
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as T
+import Data.Tuple (Solo (..), getSolo)
 import Data.Vector qualified as V
 import Flat
 import Hasql.Connection
@@ -1093,33 +1094,42 @@ foldStatements ::
   (a -> [LibraryItem] -> IO a) ->
   a ->
   IO a
-foldStatements conn library substrings alternatives step = go (0 :: Int64)
+foldStatements conn library substrings alternatives step start = do
+  -- One scan, without an order, finds the numbers of the rows: PostgreSQL
+  -- can divide it between processes. The rows are then read in batches.
+  found <- orThrow $ flip run conn $ statement () $ dynamicallyParameterized matching rowIds False
+  foldM (\acc ids -> rowsOf ids >>= step acc) start (chunksOf 500 (sort found))
   where
-    go lastId acc = do
-      rows <- orThrow $ flip run conn $ statement () $ dynamicallyParameterized (sql lastId) decoder False
-      if null rows
-        then pure acc
-        else step acc (snd <$> rows) >>= go (foldl' max lastId (fst <$> rows))
+    -- Decoding takes longer than reading, so it is left to the caller, who may
+    -- do it concurrently.
+    rowsOf ids = fmap (map getSolo) . orThrow $ flip run conn $ statement () $ dynamicallyParameterized (sql ids) decoder False
+    chunksOf n xs = case splitAt n xs of
+      ([], _) -> []
+      (ys, zs) -> ys : chunksOf n zs
+    rowIds = Decoders.rowList $ Decoders.column $ Decoders.nonNullable Decoders.int8
     decoder = Decoders.rowList do
       canonicalName <- Decoders.column nonNullQNameDec
       kind <- Decoders.column nonNullDefKindDec
-      originalSignature <- Decoders.column nonNullTermDec
+      encoded <- Decoders.column $ Decoders.nonNullable Decoders.bytea
       moduleName <- Decoders.column $ Decoders.nonNullable $ coerce Decoders.text
       position <- Decoders.column $ Decoders.nonNullable $ fromIntegral <$> Decoders.int4
       copyOf <- Decoders.column $ Decoders.nullable $ Decoders.refine decodeQName Decoders.text
-      rowId <- Decoders.column $ Decoders.nonNullable Decoders.int8
-      pure (rowId, LibraryItem {signature = originalSignature, reexportedAs = [], ..})
-    sql lastId =
-      "SELECT i.canonical_name, i.kind, i.original_signature, i.module_name, i.position, i.copy_of, i.id::int8"
-        <> " FROM library_items i WHERE i.id > "
-        <> Snippet.param lastId
-        <> " AND "
+      let ~item =
+            let originalSignature = either (impossible "foldStatements") id (unflat encoded)
+             in LibraryItem {signature = originalSignature, reexportedAs = [], ..}
+      pure (MkSolo item)
+    sql ids =
+      "SELECT i.canonical_name, i.kind, i.original_signature, i.module_name, i.position, i.copy_of"
+        <> " FROM library_items i WHERE i.id = ANY ("
+        <> Snippet.param (ids :: [Int64])
+        <> ") ORDER BY i.id"
+    matching =
+      "SELECT i.id::int8 FROM library_items i WHERE "
         <> small "i.original_signature"
         <> foldMap (\lib -> " AND split_part(i.canonical_name, ';', 1) = " <> Snippet.param lib) library
         <> foldMap (\x -> " AND position(" <> Snippet.param x <> " IN substring(i.canonical_name FROM '[^.]*$')) > 0") substrings
         <> " AND "
         <> parS (orS (mentions <$> alternatives))
-        <> " ORDER BY i.id LIMIT 500"
     mentions groups = maybe "true" andS (NE.nonEmpty =<< traverse (fmap mentionsOne . NE.nonEmpty) groups)
     mentionsOne names =
       orS (contains "i.original_signature" <$> names)

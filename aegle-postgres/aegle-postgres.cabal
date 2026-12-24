@@ -22,6 +22,7 @@ data-files:
     migration/202612220000_library_progress.sql
     migration/202612230000_module_problems.sql
     migration/202612240000_copy_of.sql
+    migration/202612240001_name_indexes.sql
 
 source-repository head
   type: git

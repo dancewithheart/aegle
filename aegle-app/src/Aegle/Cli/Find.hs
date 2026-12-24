@@ -9,6 +9,8 @@ import Aegle.Core.Name (ModuleName (..), Name (..), QName (..))
 import Aegle.Database.Backend.PostgreSQL
 import Aegle.Prelude hiding (find, (.=))
 import Aegle.Search.Pattern
+import Control.Concurrent.Async (async, wait)
+import Control.Exception (evaluate)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as JSON
 import Data.ByteString.Lazy.Char8 qualified as BL
@@ -129,9 +131,14 @@ findItems conn library query = do
   for (parsePatterns definitions [KnownName x path q | (x, path, q) <- names] query) \parsed -> do
     let unfolded = unfoldQuery parsed
         rankOf item = matchQuery definitions parsed item.originalSignature <|> matchQuery definitions unfolded item.originalSignature
-        step found items = do
-          let new = [(rank, item) | item <- items, Just rank <- [rankOf item]]
-          pure $! foldl' (flip (:)) found new
-    matches <- foldStatements conn library parsed.names (NE.nub (requiredNames parsed NE.:| [requiredNames unfolded])) step []
+        -- the batches are matched concurrently
+        step started items = do
+          matching <- async do
+            let new = [(rank, item) | item <- items, Just rank <- [rankOf item]]
+            _ <- evaluate (length new)
+            pure new
+          pure (matching : started)
+    batches <- foldStatements conn library parsed.names (NE.nub (requiredNames parsed NE.:| [requiredNames unfolded])) step []
+    matches <- concat <$> traverse wait batches
     pure (parsed, sortOn (\(rank, item) -> (inExample item.canonicalName, rank, item.canonicalName)) matches)
 
