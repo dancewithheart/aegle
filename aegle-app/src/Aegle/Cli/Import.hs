@@ -190,7 +190,9 @@ librarySources = do
     map (\path -> (name, root </> path, path)) <$> agdaFiles root
   let ours = [(full, path) | (name, full, path) <- files, not ("standard-library" `T.isPrefixOf` name)]
   imported <- for ours \(full, path) -> (path,) . foldMap importsOf <$> readText full
-  pure LibrarySources {modules = S.fromList [T.replace "/" "." (T.pack (dropExtension path)) | (_, _, path) <- files], ..}
+  -- modules added to the index since the libraries were copied
+  current <- concat <$> (traverse agdaFiles =<< sourceRoots)
+  pure LibrarySources {modules = S.fromList [T.replace "/" "." (T.pack (dropExtension path)) | path <- [p | (_, _, p) <- files] <> current], ..}
 
 --------------------------------------------------------------------------------
 

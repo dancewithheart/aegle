@@ -162,6 +162,26 @@ aegle index CONFIG --module-timeout 600 +RTS -M10G -RTS
 
 `aegle status` lists incomplete modules with the reason.
 
+#### Adding single files
+
+```sh
+aegle add src/Example.agda src/Other.agda
+```
+
+adds files that Agda has just checked, usually in 3 to 20 seconds. It reads their
+interfaces, and also adds the modules they import that are not in the index. Everything
+else stays as it is. A file that has no current interface is refused.
+
+- The library is the one that contains the files. It replaces the library of the same
+  name in `AGDA_DIR`, so any checkout can add to one index. `AGDA_DIR` must register the
+  libraries it depends on.
+- If a module differs between checkouts, the index has the version added last.
+- Definitions are transparent as with `transparent_defs: auto`; `except` is not read.
+- Processes that write to one database take turns.
+
+A later `aegle index` keeps the added modules whose sources and imports agree with its own,
+and does not load them again.
+
 #### Using existing interfaces
 
 `aegle index --interface-only CONFIG` reads up-to-date `.agdai` files and never

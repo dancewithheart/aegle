@@ -14,6 +14,8 @@ module Aegle.Database.Backend.PostgreSQL
     saveModuleProblem,
     indexStatus,
     newDbBuilder,
+    newModuleBuilder,
+    lockForIndexing,
     HealthCheck (..),
     DanglingExport (..),
     newDbReader,
@@ -480,18 +482,8 @@ libraryStatus = do
 -- from the same run. Modules not seen in this run are deleted at the end, in
 -- one transaction with the view refresh and the cleanup confirmation.
 newDbBuilder :: Connection -> DbBuilder IO HealthCheck
-newDbBuilder conn = Foldl.FoldM step (pure S.empty) done
+newDbBuilder conn = Foldl.FoldM (writeModule conn) (pure S.empty) done
   where
-    step seen ModuleFragment {..} = do
-      let key = encodeSourceModule source
-      for_ content \LibraryFragment {..} ->
-        orThrow $ flip run conn $ transaction ReadCommitted Write do
-          Tx.statement key deleteModule
-          Tx.statement (key, definitions) insertManyDefinitions
-          Tx.statement (key, exports) insertManyExports
-          Tx.statement (key, fingerprint) recordIndexedModule
-      pure $! S.insert key seen
-
     done seen = orThrow $ flip run conn do
       transaction ReadCommitted Write do
         Tx.statement (V.fromList (S.toList seen)) deleteOtherModules
@@ -503,6 +495,36 @@ newDbBuilder conn = Foldl.FoldM step (pure S.empty) done
           ON CONFLICT (id) DO UPDATE SET cleaned_up_at = now();
           """
       healthCheck
+
+-- | Write the given modules and leave all others as they are.
+newModuleBuilder :: Connection -> DbBuilder IO ()
+newModuleBuilder conn = Foldl.FoldM step (pure False) done
+  where
+    step changed fragment = (changed || isJust fragment.content) <$ writeModule conn mempty fragment
+    done changed = when changed $ orThrow $ flip run conn $ transaction ReadCommitted Write $ Tx.sql
+      """
+      REFRESH MATERIALIZED VIEW exports_unqual;
+      REFRESH MATERIALIZED VIEW exports_qual;
+      """
+
+-- | Replace the data of one module, and remember that it was seen.
+writeModule :: Connection -> S.Set T.Text -> ModuleFragment -> IO (S.Set T.Text)
+writeModule conn seen ModuleFragment {..} = do
+  let key = encodeSourceModule source
+  for_ content \LibraryFragment {..} ->
+    orThrow $ flip run conn $ transaction ReadCommitted Write do
+      Tx.statement key deleteModule
+      Tx.statement (key, definitions) insertManyDefinitions
+      Tx.statement (key, exports) insertManyExports
+      Tx.statement (key, fingerprint) recordIndexedModule
+      Tx.statement key [resultlessStatement|DELETE FROM module_problems WHERE source_module = $1 :: text|]
+  pure $! S.insert key seen
+
+-- | Wait until no other process writes to the index. The lock is released when
+-- the connection closes.
+lockForIndexing :: Connection -> IO ()
+lockForIndexing conn =
+  orThrow $ flip run conn $ statement () [resultlessStatement|SELECT pg_advisory_lock(7234510) :: text|]
 
 deleteModule :: Statement T.Text ()
 deleteModule =

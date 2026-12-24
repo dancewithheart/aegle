@@ -3,7 +3,6 @@ module Aegle.Cli.Scan
   ( Hit (..),
     qualifiedName,
     scan,
-    sourceRoots,
     moduleFiles,
     agdaFiles,
 
@@ -21,7 +20,6 @@ import Data.ByteString qualified as BS
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as T
 import System.Directory
-import System.Environment
 import System.FilePath
 
 -- | A public declaration, found by reading a source file.
@@ -40,10 +38,6 @@ data Hit = Hit
 
 qualifiedName :: Hit -> T.Text
 qualifiedName h = T.intercalate "." (filter (not . T.null) [h.topLevel, h.inner, h.name])
-
--- | The directories in @AEGLE_SOURCES@, separated by colons, best first.
-sourceRoots :: IO [FilePath]
-sourceRoots = maybe [] splitSearchPath <$> lookupEnv "AEGLE_SOURCES"
 
 -- | The files of a module below the given directories.
 moduleFiles :: [FilePath] -> T.Text -> IO [FilePath]

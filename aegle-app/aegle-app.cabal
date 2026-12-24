@@ -53,6 +53,7 @@ flag llvm
 library
   exposed-modules:
       Aegle.Cli
+      Aegle.Cli.Add
       Aegle.Cli.Analogues
       Aegle.Cli.Apply
       Aegle.Cli.Export
@@ -110,6 +111,7 @@ library
     , deriving-aeson
     , directory
     , filepath
+    , temporary
     , flat
     , foldl
     , generic-lens

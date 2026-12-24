@@ -7,6 +7,9 @@ module Aegle.Cli.Source
     sourceReader,
     declarationAt,
     libraryRoots,
+    libraryFields,
+    registeredLibraries,
+    sourceRoots,
     readText,
     indentation,
   )
@@ -40,6 +43,7 @@ type SourceReader = LibraryItem -> IO (Maybe Source)
 sourceReader :: IO SourceReader
 sourceReader = do
   roots <- libraryRoots
+  current <- sourceRoots
   cache <- newIORef M.empty
   pure \item -> do
     let QName {libName, name} = item.canonicalName
@@ -47,14 +51,16 @@ sourceReader = do
         -- A copy made by a module application points to a module that may belong
         -- to another library.
         own = M.findWithDefault [] (coerce libName) roots
-    contents <- flip firstJustM (own <> concat (M.elems roots)) \root -> do
+    -- A module added since then is only in the current sources.
+    flip firstJustM (own <> concat (M.elems roots) <> current) \root -> do
       let path = root </> file
-      M.lookup path <$> readIORef cache >>= \case
-        Just text -> pure text
-        Nothing -> do
-          text <- readText path
-          text <$ modifyIORef' cache (M.insert path text)
-    pure $ declarationAt (coerce item.moduleName) (coerce name) item.position =<< contents
+      contents <-
+        M.lookup path <$> readIORef cache >>= \case
+          Just text -> pure text
+          Nothing -> do
+            text <- readText path
+            text <$ modifyIORef' cache (M.insert path text)
+      pure $ declarationAt (coerce item.moduleName) (coerce name) item.position =<< contents
   where
     firstJustM f = \case
       [] -> pure Nothing
@@ -70,12 +76,21 @@ readText path =
 indentation :: T.Text -> Int
 indentation = T.length . T.takeWhile (== ' ')
 
+-- | The directories in @AEGLE_SOURCES@, separated by colons, best first.
+sourceRoots :: IO [FilePath]
+sourceRoots = maybe [] splitSearchPath <$> lookupEnv "AEGLE_SOURCES"
+
+-- | The @.agda-lib@ files that the @libraries@ file of @AGDA_DIR@ lists.
+registeredLibraries :: IO [FilePath]
+registeredLibraries = do
+  dir <- maybe ((</> ".agda") <$> getHomeDirectory) pure =<< lookupEnv "AGDA_DIR"
+  filter (not . null) . maybe [] (map (T.unpack . T.strip) . T.lines) <$> readText (dir </> "libraries")
+
 -- | The include directories of each registered library.
 libraryRoots :: IO (M.Map T.Text [FilePath])
 libraryRoots = do
-  dir <- maybe ((</> ".agda") <$> getHomeDirectory) pure =<< lookupEnv "AGDA_DIR"
-  files <- maybe [] (map (T.unpack . T.strip) . T.lines) <$> readText (dir </> "libraries")
-  M.fromList . catMaybes <$> for (filter (not . null) files) \file -> do
+  files <- registeredLibraries
+  M.fromList . catMaybes <$> for files \file -> do
     readText file <&> \contents -> do
       let fields = libraryFields (fold contents)
       name <- M.lookup "name" fields

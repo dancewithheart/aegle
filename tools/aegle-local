@@ -18,4 +18,6 @@ if [[ -z ${AEGLE_SOURCES+set} ]]; then
   done
   export AEGLE_SOURCES
 fi
-exec "$AEGLE" "$@" +RTS -A16M -N4 -RTS
+limits=(-A16M -N4)
+if [[ ${1-} == add ]]; then limits=(-A16M -N2 -M4G); fi
+exec "$AEGLE" "$@" +RTS "${limits[@]}" -RTS

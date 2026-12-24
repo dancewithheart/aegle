@@ -6,6 +6,7 @@ module Aegle.Index
     Checked,
     checkedLibraries,
     runChecked,
+    runSelected,
     Config (..),
     LibraryConfig (..),
     TransparentDefPolicy (..),
@@ -278,6 +279,54 @@ runChecked checked store indexedModules reporter (Foldl.FoldM step begin done) =
   -- the last library cannot have been translated too early
   for_ (drop 1 (reverse checked.libraries)) (translateLibrary run emit False)
   done =<< readIORef acc
+
+-- | Index the given modules only, together with their imports that are not in
+-- the database. Nothing else is changed: data of other modules stays, also if
+-- their sources differ from the indexed ones, and problems are only reported.
+--
+-- If all sources agree with those of a later complete run, that run finds the
+-- same fingerprints and does not load the modules again.
+runSelected ::
+  Checked ->
+  Store ->
+  M.Map TS.SourceModule T.Text ->
+  Reporter ->
+  TS.DbBuilder IO a ->
+  -- | Names of top-level modules
+  [T.Text] ->
+  IO a
+runSelected checked store indexedModules reporter (Foldl.FoldM step begin done) requested = do
+  run <- newRun checked readOnly indexedModules reporter
+  -- A record is used if the module itself is unchanged, since transparency is a
+  -- property of the definition. A complete run also compares the imports.
+  (.rows) <$> readIORef run.graph >>= traverse_ (traverse_ (addTransparent run) . (.collected))
+  stored <- (.rows) <$> readIORef run.graph
+  -- The same source is not loaded again, also if its imports have changed.
+  let unchanged m = m `S.member` known && isJust ((.collected) =<< M.lookup m stored)
+      (present, new) = partition unchanged requested
+  for_ present \m -> for_ (M.lookup m run.files) \(lib, file) ->
+    reporter (Event (libraryText lib) Translate (ModuleCached 1 1 file.file))
+  wanted <- withImports run S.empty new
+  let selected = run {store = readOnly {saveMetadata = \m row -> when (coerce m.moduleName `S.member` wanted) $ store.saveMetadata m row}}
+  acc <- newIORef =<< begin
+  let emit fragment = readIORef acc >>= \a -> step a fragment >>= writeIORef acc
+  for_ checked.libraries \lib -> do
+    let part = lib {modules = [m | m <- lib.modules, m.moduleName `S.member` wanted]}
+    unless (null part.modules) do
+      collectLibrary selected part
+      translateLibrary selected emit True part
+  done =<< readIORef acc
+  where
+    readOnly = noStore {loadMetadata = store.loadMetadata}
+    known = S.fromList [coerce m.moduleName :: T.Text | m <- M.keys indexedModules]
+    withImports run seen = \case
+      [] -> pure seen
+      m : ms
+        | m `S.member` seen -> withImports run seen ms
+        | Just (lib, file) <- M.lookup m run.files -> do
+            imports <- inLibrary run lib $ (importedModules <$> parseFile file.file) `catchError` \_ -> pure []
+            withImports run (S.insert m seen) (filter (`S.notMember` known) imports <> ms)
+        | otherwise -> withImports run seen ms
 
 newRun :: Checked -> Store -> M.Map TS.SourceModule T.Text -> Reporter -> IO Run
 newRun checked store indexedModules reporter = do
@@ -804,12 +853,14 @@ setInteractionOutput :: (InteractionOutputCallback -> InteractionOutputCallback)
 setInteractionOutput wrap =
   modifySession lensInteractionOutputCallback $ const $ wrap defaultInteractionOutputCallback
 
--- | Abort when Agda announces that it is about to type-check a module.
+-- | Abort when Agda announces that it is about to type-check a module. Its other
+-- progress messages repeat the warnings stored in interfaces.
 forbidChecking :: InteractionOutputCallback -> InteractionOutputCallback
 forbidChecking next response = case response of
   Resp_RunningInfo _ message
     | Just rest <- T.stripPrefix "Checking " (T.stripStart (treeToTextNoAnn message)) ->
         liftIO $ throwIO $ NeedsTypeChecking $ T.takeWhile (/= ' ') rest
+    | otherwise -> pure ()
   _ -> next response
 
 resetAgdaSession :: AgdaSession -> IO ()

@@ -2,6 +2,7 @@
 -- AEGLE_TEST_DATABASE_URL is set; the database is overwritten.
 module Main (main) where
 
+import Aegle.Cli.Add (LibraryFile (..), addInto, dependenciesOf)
 import Aegle.Cli.Find (findItems)
 import Aegle.Cli.Index (indexInto, indexSettings, legacySettings)
 import Aegle.Cli.Search (compactResults)
@@ -76,7 +77,12 @@ outputTests =
 
 settingsTests :: [TestTree]
 settingsTests =
-  [ testCase "settings of earlier versions are recognised" $
+  [ testCase "a checkout replaces the registered copy of its library" $ do
+      let library path name depends = LibraryFile {..}
+          own = library "checkout" "a" ["b"]
+          registered = [library "old" "a" ["b"], library "b" "b" ["c"], library "c" "c" [], library "d" "d" ["a"]]
+      map (.path) (dependenciesOf own registered) @?= ["checkout", "b", "c"]
+  , testCase "settings of earlier versions are recognised" $
       for_ [legacy (config [std]), legacy timed, "(1,\"2.9.0\",Just 10.0)"] $ \old ->
         assertBool (T.unpack old) (legacySettings `T.isPrefixOf` old)
   ]
@@ -204,6 +210,32 @@ resumeTests url =
       _ <- runIndex url Fresh both
       full <- snapshot url
       incremental @?= full
+  , testCase "adding files gives the rows of a complete run, which then has nothing to do" $ withFixtures \dir -> do
+      let libs = [resume dir]
+          source m = dir </> "resume" </> "src" </> m <.> "agda"
+          addModules ms = withConnection url \conn -> addInto conn [dir </> "resume"] ms
+      _ <- runIndex url Fresh libs
+      full <- snapshot url
+      -- Base is a new import of the added module
+      for_ ["Base", "Dependent"] \m -> renameFile (source m) (dir </> m)
+      _ <- runIndex url Fresh libs
+      partial <- snapshot url
+      assertBool "modules are missing" $ partial /= full
+      for_ ["Base", "Dependent"] \m -> renameFile (dir </> m) (source m)
+      failed <- addModules ["Dependent"]
+      failed @?= False
+      added <- snapshot url
+      added @?= full
+      (_, events) <- runIndex url Resume libs
+      finished events @?= []
+  , testCase "a file without a current interface is refused and changes nothing" $ withFixtures \dir -> do
+      _ <- runIndex url Fresh [resume dir]
+      before <- snapshot url
+      appendFile (dir </> "resume" </> "src" </> "Dependent.agda") "\nnew : Unit\nnew = unit\n"
+      failed <- withConnection url \conn -> addInto conn [dir </> "resume"] ["Dependent"]
+      failed @?= True
+      after <- snapshot url
+      after @?= before
   , testCase "legacy settings are replaced and fingerprints kept" $ withFixtures \dir -> do
       let libs = [resume dir]
           config = Index.Config libs Nothing Nothing False mempty

@@ -2,6 +2,7 @@
 
 module Aegle.Cli (main) where
 
+import Aegle.Cli.Add qualified as Add
 import Aegle.Cli.Analogues qualified as Analogues
 import Aegle.Cli.Apply qualified as Apply
 import Aegle.Cli.Export qualified as Export
@@ -26,6 +27,7 @@ import Paths_aegle_app
 
 data Command
   = Index Index.Command
+  | Add Add.Command
   | CheckConfig FilePath
   | Status Hasql.Connection.Setting.Setting
   | Search Search.Command
@@ -45,6 +47,7 @@ instance HasParser Command where
   settingsParser =
     commands
       [ index,
+        addCommand,
         command "check-config" "Check library dependencies and module collisions without PostgreSQL"
           (CheckConfig <$> argSetting "CONFIG_FILE" "YAML library configuration" str),
         command "status" "Inspect index coverage without migrating or indexing" (Status <$> connectionSetting),
@@ -90,6 +93,11 @@ instance HasParser Command where
         resume <- longSwitchSetting "resume" "Keep modules indexed by an earlier, possibly interrupted, run with the same settings, and index only the remaining or changed ones"
         logDefinitionTimes <- longSwitchSetting "log-definition-times" "Write the translation time of every definition to .aegle-log/definitions.log"
         pure $ Index Index.Command {..}
+
+      addCommand = command "add" "Add files that Agda has checked to the index, without indexing anything else" do
+        connSetting <- connectionSetting
+        files <- some $ argSetting "FILE" "For example: src/Foo.agda" str
+        pure $ Add Add.Command {..}
 
       search = command "search" "Search within indexed library" do
         connSetting <- connectionSetting
@@ -200,6 +208,7 @@ main = do
   cmd <- runSettingsParser version "Type-based library search for Agda"
   case cmd of
     Index cmd -> Index.index cmd
+    Add cmd -> Add.add cmd
     CheckConfig file -> Index.checkConfig file
     Status conn -> Index.status conn
     Search cmd -> Search.search cmd
