@@ -3,6 +3,7 @@
 module Aegle.Cli (main) where
 
 import Aegle.Cli.Analogues qualified as Analogues
+import Aegle.Cli.Apply qualified as Apply
 import Aegle.Cli.Export qualified as Export
 import Aegle.Cli.Find qualified as Find
 import Aegle.Cli.Import qualified as Import
@@ -33,6 +34,7 @@ data Command
   | Import Import.Command
   | Outline Outline.Command
   | Analogues Analogues.Command
+  | Apply Apply.Command
   | Deps Search.Lookup
   | Uses Search.Lookup
   | Interactive Interactive.Command
@@ -52,6 +54,7 @@ instance HasParser Command where
         importCommand,
         outline,
         analogues,
+        apply,
         command "deps" "List the constants that the statement of a declaration mentions" (Deps <$> nameQuery),
         command "uses" "List the declarations whose statement mentions a constant" (Uses <$> nameQuery),
         interactive,
@@ -120,6 +123,14 @@ instance HasParser Command where
         target <- optional $ argSetting "MODULE" "For example: Algebra.RationalUltrametric; without it, the best pairs of all modules" str
         output <- outputSettings
         pure $ Analogues Analogues.Command {..}
+
+      apply = command "apply" "Find lemmas that prove a goal, and the premises that remain; without a GOAL, what follows from the assumptions" do
+        connSetting <- connectionSetting
+        goal <- optional $ argSetting "GOAL" "For example: x * z ≤ y * z" str
+        assumptions <- many $ setting [option, long "have", reader str, metavar "TYPE", help "An assumption, for example: x ≤ y"]
+        about <- many $ setting [option, long "about", reader str, metavar "NAME", help "Only lemmas whose statement mentions this name, for example: ℚ"]
+        output <- outputSettings
+        pure $ Apply Apply.Command {..}
 
       nameQuery = do
         connSetting <- connectionSetting
@@ -196,6 +207,7 @@ main = do
     Lookup cmd -> Search.lookupDeclaration cmd
     Import cmd -> Import.importNames cmd
     Outline cmd -> Outline.outline cmd
+    Apply cmd -> Apply.apply cmd
     Analogues cmd -> Analogues.analogues cmd
     Deps cmd -> Search.dependencies cmd
     Uses cmd -> Search.uses cmd

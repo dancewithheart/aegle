@@ -15,6 +15,7 @@ module Aegle.Search.Pattern
     Constant (..),
     KnownName (..),
     Query (..),
+    Part (..),
     Rank (..),
     Definitions,
     PatternError (..),
@@ -23,6 +24,17 @@ module Aegle.Search.Pattern
     requiredNames,
     unfoldQuery,
     matchQuery,
+
+    -- * For "Aegle.Search.Apply"
+    View (..),
+    views,
+    unfold,
+    var,
+    covers,
+    numeral,
+    splitArgs,
+    subterms,
+    flipEquation,
   )
 where
 

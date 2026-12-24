@@ -54,6 +54,7 @@ library
   exposed-modules:
       Aegle.Cli
       Aegle.Cli.Analogues
+      Aegle.Cli.Apply
       Aegle.Cli.Export
       Aegle.Cli.Find
       Aegle.Cli.Heartbeat
@@ -184,6 +185,7 @@ test-suite aegle-app-test
   main-is: Main.hs
   other-modules:
       AnalogueTests
+      ApplyTests
       ImportTests
       PatternTests
       Paths_aegle_app

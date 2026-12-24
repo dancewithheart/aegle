@@ -39,6 +39,7 @@ flag llvm
 library
   exposed-modules:
       Aegle.Search
+      Aegle.Search.Apply
       Aegle.Search.Evaluation
       Aegle.Search.Instantiation
       Aegle.Search.Isomorphism

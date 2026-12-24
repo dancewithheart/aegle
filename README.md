@@ -316,6 +316,22 @@ aegle outline Data.Nat.Properties ⊔-comm
 aegle outline src/Example.agda
 ```
 
+### Lemmas that apply
+
+`aegle apply` finds lemmas that prove a goal, and lists the premises that remain. Variables of the lemma stand for terms of the goal:
+
+```sh
+aegle apply --have 'x ≤ y' 'x * z ≤ y * z' --about ℕ
+```
+
+Without a goal, it lists what follows from the assumptions in one step:
+
+```sh
+aegle apply --have 'x ∣ y' --have 'x ∣ z' --about ℕ
+```
+
+`--about` restricts the search to statements that mention a name, such as a type. Types are not checked, so a result can fail to apply.
+
 ### Theories developed twice
 
 `aegle analogues MODULE` lists modules that develop the same theory for other operations, for example `Arithmetic.IntegerDwork` for `Polynomial.Dwork`. Without a module it lists the best pairs. It compares rare names, and statements that differ by one renaming of constants.
