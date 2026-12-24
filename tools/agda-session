@@ -23,6 +23,8 @@ FLAGS = os.environ.get("AGDA_FLAGS", "--safe --without-K").split()
 MEM = os.environ.get("MEM", "3G")
 SLOTS = Path(os.environ.get("AGDA_SLOT_DIR", "/tmp/agda-slots"))
 IDLE = 900
+QUESTION = float(os.environ.get("QUESTION", 10))                 # seconds for one question about a hole
+BATCH = float(os.environ.get("BATCH", 30))                       # seconds for the terms of one `try`
 HINTS = 12                                                      # more hints make the search of Agda slower
 PROMPT = b"JSON> "
 
@@ -47,8 +49,10 @@ class Agda:
         self.buf = b""
         self.read(lambda d: None)
 
-    def read(self, on):
-        """Pass each answer to `on` until Agda answers the version question that follows every command."""
+    def read(self, on, limit=None):
+        """Pass each answer to `on` until Agda answers the version question that follows every command. After `limit`
+        seconds Agda is told to abort; the result says whether that happened."""
+        end, aborted = limit and time.time() + limit, False
         self.p.stdin.write(b'IOTCM "" None Direct Cmd_show_version\n')
         self.p.stdin.flush()
         done = [False]
@@ -67,7 +71,14 @@ class Agda:
                     on(d)
             if done[0] and self.buf == PROMPT:
                 self.buf = b""
-                return
+                return aborted
+            if end and not select.select([self.p.stdout], [], [], max(0, end - time.time()))[0]:
+                if aborted:
+                    raise RuntimeError(f"no answer to the abort after {limit:g} s")
+                self.p.stdin.write(b'IOTCM "" None Direct Cmd_abort\nIOTCM "" None Direct Cmd_show_version\n')
+                self.p.stdin.flush()
+                done[0], aborted, end = False, True, time.time() + 10
+                continue
             chunk = os.read(self.p.stdout.fileno(), 1 << 16)
             if not chunk:
                 raise RuntimeError(f"Agda ended (exit {self.p.wait()}; 251 means that the heap limit {MEM} was reached)")
@@ -88,9 +99,13 @@ class Agda:
         self.state = {"since": time.time(), "module": None, "at": None, "file": str(file)}
         try:
             self.p.stdin.write(f"IOTCM {quote(file)} {level} Direct ({cmd})\n".encode())
-            self.read(on)
+            aborted = self.read(on, None if cmd.startswith("Cmd_load") else QUESTION)
         finally:
             self.state = {}
+        if aborted:                                             # Agda forgets the file, but keeps the imports
+            self.loaded = None
+            self.load(Path(file))
+            return [{"kind": "DisplayInfo", "info": {"kind": "Error", "message": f"stopped after {QUESTION:g} s"}}]
         return out
 
     def load(self, file: Path):
@@ -138,7 +153,10 @@ class Agda:
             if isinstance(p, dict) and p.get("range"):
                 r["enclosing"] = enclosing(file.read_text(), p["range"][0]["start"]["line"])
         elif op == "try":
-            r["results"] = [self.check(file, hole, a) for a in args]
+            r["results"] = []
+            for a in args:
+                late = time.time() - t > BATCH
+                r["results"].append({"term": a, "status": "skipped", "time": 0} if late else self.check(file, hole, a))
         elif op == "premises":
             r["premises"] = self.premises(file, hole, args)
         elif op == "scope":                                     # the qualified names that each name stands for
@@ -436,7 +454,7 @@ def solve(root, file, hole, hidden=(), arms=("auto", "direct", "hints", "equatio
             shared = step("try", *(f"{cong} (λ z → {c}) _" for c in contexts(both[0]))).get("results", [])
             sym = next((n for n, w in step("scope", *(p + "sym" for p in PREFIXES)).get("scope", {}).items() if w), None)
             lemma = [(n, k) for n, a, b in premises for k in range(a, b + 1)]
-            for x in [x["term"][:-1] for x in shared if x["status"] != "rejected"][:6]:
+            for x in [x["term"][:-1] for x in shared if x["status"] not in ("rejected", "skipped")][:6]:
                 found = first([(lambda t, x=x: f"{x}({t})", *l) for l in lemma]
                               + [(lambda t, x=x: f"{x}({sym} ({t}))", *l) for l in lemma if sym])
                 if found:
