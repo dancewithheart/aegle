@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# equal-statements [MIN_BYTES]: top-level theorems whose statements are equal after normalisation, in modules of different names.
+# Longest statements first; columns: bytes, uses, names. Copies made by module application, and modules of the same path that
+# agda-math mirrors, are left out. Equal statements are candidates for sharing one proof; compare the proofs before merging them.
+root=$(dirname "$(readlink -f "$0")")/..; source "$root/generated/active"
+exec psql "${EQUAL_DATABASE:-$DATABASE_URL}" -v ON_ERROR_STOP=1 -At -F $'\t' -c "
+with s as (
+  select md5(signature) h, length(signature) l, canonical_name n, regexp_replace(module_name, '^Math\.', '') m
+  from library_items
+  where kind = 'Function' and copy_of is null and source_module is not null and length(signature) >= ${1:-300}
+    and split_part(source_module, ';', 1) not in ('agda-builtins', 'agda-stdlib-classes', 'agda-stdlib-meta')
+    and split_part(source_module, ';', 2) = module_name
+    and strpos(substr(canonical_name, length(split_part(source_module, ';', 1)) + length(module_name) + 3), '.') = 0)
+select max(l), count(*), string_agg(n, '  ' order by n) from s group by h
+having count(distinct m) > 1 and not bool_and(n like 'standard-library%') order by 1 desc"
