@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""One local page on the work of the agents:   agent-dashboard [--hours N]
+
+Updates the logs of agent-stats.py, reads them with the log of agda-check.sh, and writes
+~/agda_research/agent-log/dashboard.html. There is no server: run it again and reload the page.
+"""
+import argparse, collections, html, importlib.util, os, re, statistics, time
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("stats", Path(__file__).resolve().parent / "agent-stats.py")
+stats = importlib.util.module_from_spec(spec); spec.loader.exec_module(stats)
+CHECKS = Path(os.environ.get("AGDA_CHECK_LOG", Path.home() / "agda_research/agda-check-times.tsv"))
+KINDS = [("passed", "--s1"), ("Agda reports an error", "--s2"), ("stopped: time or memory", "--s3")]
+esc = lambda x: html.escape(str(x), quote=True)
+
+def checks(since):
+    for l in CHECKS.read_text(errors="replace").splitlines():
+        p = l.split("\t"); f = dict(x.split("=", 1) for x in p[3:] if "=" in x)
+        try: t = time.mktime(time.strptime(p[0], "%Y-%m-%dT%H:%M:%S")); run = float(f["run"]); code = int(f["exit"])
+        except (ValueError, KeyError, IndexError): continue
+        if t >= since: yield dict(end=t, tree=Path(p[1]).name, file=p[2], run=run, wait=float(f.get("wait", 0)), code=code,
+                                  kind=0 if code == 0 else 1 if code in (1, 42) else 2)
+
+def columns(data, start, hours):
+    """Stacked columns, one for each hour."""
+    W, H, L, B = 900, 220, 44, 24
+    top = max([sum(c) for c in data] + [1]); step = next(s for s in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000) if top / s <= 5); top = -(-top // step) * step
+    band = (W - L) / hours; w = min(24, band - 2); y = lambda v: 8 + (H - 8) * (1 - v / top); out = []
+    for v in range(0, top + 1, step):
+        out.append(f'<line x1="{L}" x2="{W}" y1="{y(v):.1f}" y2="{y(v):.1f}" class="grid"/><text x="{L-8}" y="{y(v)+4:.1f}" text-anchor="end">{v}</text>')
+    for i, c in enumerate(data):
+        x, base, at = L + i * band + (band - w) / 2, 0, time.localtime(start + i * 3600)
+        tip = time.strftime("%a %H:00", at) + "".join(f"\n{n}: {k}" for (n, _), k in zip(KINDS, c))
+        last = max((j for j, k in enumerate(c) if k), default=-1)
+        for j, k in enumerate(c):
+            if not k: continue
+            y1, y0 = y(base + k), y(base) - (2 if base else 0); h = max(y0 - y1, 1); r = min(4, h, w / 2) if j == last else 0
+            out.append(f'<path fill="var({KINDS[j][1]})" d="M{x:.1f},{y1+h:.1f}V{y1+r:.1f}q0,{-r} {r},{-r}H{x+w-r:.1f}q{r},0 {r},{r}V{y1+h:.1f}Z"/>'); base += k
+        out.append(f'<rect x="{L+i*band:.1f}" y="0" width="{band:.1f}" height="{H}" class="hit" tabindex="0" data-tip="{esc(tip)}"/>')
+        if at.tm_hour % (3 if hours <= 24 else 6 if hours <= 48 else 24) == 0:
+            out.append(f'<text x="{x+w/2:.1f}" y="{H+17}" text-anchor="middle">{time.strftime("%a" if at.tm_hour == 0 else "%H:00", at)}</text>')
+    return f'<svg viewBox="0 0 {W} {H+B}" role="img" aria-label="Agda checks per hour">{"".join(out)}</svg>'
+
+def bars(rows, unit):
+    top = max([v for _, v in rows] + [1e-9])
+    return '<div class="bars">' + "".join(f'<span>{esc(n)}</span><div><i style="width:{85*v/top:.1f}%"></i><b>{v:.1f} {unit}</b></div>' for n, v in rows) + "</div>"
+
+def table(head, rows):
+    cell = lambda x: f'<td class="n">{x}</td>' if isinstance(x, (int, float)) else f"<td>{esc(x)}</td>"
+    return '<div class="scroll"><table><tr>' + "".join(f"<th>{h}</th>" for h in head) + "</tr>" + "".join("<tr>" + "".join(map(cell, r)) + "</tr>" for r in rows) + "</table></div>"
+
+STYLE = """:root{color-scheme:light;--bg:#f6f6f4;--card:#fff;--ink:#191919;--soft:#666;--grid:#e6e6e6;--s1:#257de0;--s2:#f47230;--s3:#00b894}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111;--card:#191919;--ink:#efefef;--soft:#9c9c9c;--grid:#303030;--s1:#338ced;--s2:#e76624;--s3:#00a888}}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif;margin:0 auto;max-width:980px;padding:24px 16px}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 4px}p{color:var(--soft);margin:0 0 12px}section{background:var(--card);border-radius:8px;padding:16px;margin-top:16px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:16px}.tiles section{margin:0}.tiles b{display:block;font-size:26px;font-weight:600}.tiles span{color:var(--soft)}
+svg{width:100%;display:block}svg text{fill:var(--soft);font-size:12px}.grid{stroke:var(--grid)}.hit{fill:transparent}.hit:hover,.hit:focus{fill:var(--soft);fill-opacity:.12;outline:none}
+.key span{margin-right:16px;color:var(--soft)}.key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+.bars{display:grid;grid-template-columns:max-content 1fr;gap:8px 12px;align-items:center}.bars div{display:flex;align-items:center;gap:8px}.bars i{background:var(--s1);height:14px;border-radius:0 4px 4px 0;min-width:1px}.bars b{font-weight:400;white-space:nowrap}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}th{text-align:left;color:var(--soft);font-weight:400}th,td{padding:4px 12px 4px 0;border-bottom:1px solid var(--grid);vertical-align:top}td.n{font-variant-numeric:tabular-nums}
+#tip{position:fixed;pointer-events:none;white-space:pre;background:var(--ink);color:var(--card);border-radius:4px;padding:6px 8px;font-size:13px;display:none}summary{color:var(--soft);cursor:pointer;margin-top:12px}"""
+SCRIPT = """const t=document.getElementById('tip');for(const e of document.querySelectorAll('[data-tip]')){const s=()=>{const r=e.getBoundingClientRect();
+t.textContent=e.dataset.tip;t.style.display='block';t.style.left=Math.min(r.right+6,innerWidth-t.offsetWidth-8)+'px';t.style.top=r.top+20+'px'};
+const h=()=>t.style.display='none';e.onmouseenter=e.onfocus=s;e.onmouseleave=e.onblur=h}"""
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a.add_argument("--hours", type=int, default=24)
+    hours = a.parse_args().hours; now = time.time(); start = (now // 3600 + 1 - hours) * 3600
+    agents, calls = stats.update(hours / 24 + 1)
+    calls = [c for c in calls if c["start"] >= start]; done = list(checks(start)); n = len(done) or 1
+    data = [[0, 0, 0] for _ in range(hours)]
+    for c in done: data[min(hours - 1, int((c["end"] - start) // 3600))][c["kind"]] += 1
+    lost = sum(c["run"] for c in done if c["kind"]) / 3600; total = sum(c["run"] for c in done) / 3600
+    spent = collections.Counter()
+    for c in calls: spent[c["kind"]] += c["seconds"] / 3600
+    mods = collections.defaultdict(list)
+    for c in done: mods[c["tree"], re.sub(r"^.*?(src|examples/agda|examples)/", "", c["file"]).removesuffix(".agda").replace("/", ".")].append(c)
+    slow = sorted(mods.items(), key=lambda m: -sum(c["run"] for c in m[1]))[:12]
+    lookups = [c for c in calls if c["kind"] in ("aegle", "agda session")]
+    missed = [c for c in lookups if (c.get("empty") or c["failed"]) and c.get("query")][-15:][::-1]
+    tiles = [(len(done), "Agda checks"), (f"{100*sum(c['kind'] == 0 for c in done)/n:.0f} %", "passed"), (f"{lost:.1f} h", f"of {total:.1f} h checking ended without a pass"),
+             (f"{statistics.median([c['run'] for c in done] or [0]):.0f} s", "median check"), (f"{sum(c['wait'] for c in done)/3600:.1f} h", "waiting for a slot"), (len(lookups), "searches with our tools")]
+    page = f"""<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Agent work</title><style>{STYLE}</style>
+<h1>Agent work, last {hours} hours</h1><p>Written {time.strftime("%d %B %Y, %H:%M")}. Run <code>tools/agent-dashboard</code> again for new figures.</p>
+<div class="tiles">{"".join(f"<section><b>{v}</b><span>{esc(k)}</span></section>" for v, k in tiles)}</div>
+<section><h2>Agda checks per hour</h2><p class="key">{"".join(f'<span><i style="background:var({c})"></i>{k}</span>' for k, c in KINDS)}</p>{columns(data, start, hours)}
+<details><summary>Table</summary>{table(["Hour"] + [k for k, _ in KINDS], [[time.strftime("%a %H:00", time.localtime(start + i * 3600)), *c] for i, c in enumerate(data) if sum(c)])}</details></section>
+<section><h2>Agent time in tools</h2><p>Hours summed over all agents, so parallel work counts more than once. “sleep” is waiting by polling.</p>{bars(spent.most_common(), "h")}</section>
+<section><h2>Modules that took the most checking time</h2><p>Name the slow definitions of a module with <code>tools/agda-slow FILE</code>.</p>
+{table(["Module", "Checkout", "Minutes", "Checks", "Not passed", "Longest, s"], [[m, t, round(sum(c["run"] for c in cs) / 60, 1), len(cs), sum(c["kind"] > 0 for c in cs), round(max(c["run"] for c in cs))] for (t, m), cs in slow])}</section>
+<section><h2>Searches that found nothing or failed</h2>{table(["Time", "Query"], [[time.strftime("%a %H:%M", time.localtime(c["start"])), str(c["query"])[:200]] for c in missed]) if missed else "<p>None.</p>"}</section>
+<div id="tip" role="status"></div><script>{SCRIPT}</script></html>"""
+    out = stats.LOG / "dashboard.html"; out.write_text(page); print(out)
+
+if __name__ == "__main__": main()
