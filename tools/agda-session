@@ -14,7 +14,7 @@ A term accepted here has the right type. It is a proof only after `agda-check.sh
 One session serves one library (nearest .agda-lib) and one AGDA_DIR. Loading waits for the locks and the free memory that
 agda-check.sh uses. Settings: MEM (heap, default 3G), AGDA, AGDA_FLAGS (default --safe --without-K).
 """
-import fcntl, hashlib, json, math, os, re, select, signal, socket, subprocess, sys, threading, time
+import fcntl, hashlib, itertools, json, math, os, re, select, signal, socket, subprocess, sys, threading, time
 from pathlib import Path
 
 HOME = Path.home()
@@ -134,12 +134,15 @@ class Agda:
             return {**r, "error": f"no hole {hole}; the file has {ids}"}
         if op == "context":
             r["goal"] = self.goal(file, hole)
+            p = next(p for p in points if (p["id"] if isinstance(p, dict) else p) == hole)
+            if isinstance(p, dict) and p.get("range"):
+                r["enclosing"] = enclosing(file.read_text(), p["range"][0]["start"]["line"])
         elif op == "try":
             r["results"] = [self.check(file, hole, a) for a in args]
         elif op == "premises":
             r["premises"] = self.premises(file, hole, args)
         elif op == "scope":                                     # the qualified names that each name stands for
-            r["scope"] = {a: re.findall(r"^\s*\* .*? (\S+) brought into scope", answer(self.command(file, f"Cmd_why_in_scope {hole} noRange {quote(a)}")), re.M) for a in args}
+            r["scope"] = {a: re.findall(r"^\s*\* .*? (\S+)\s+brought into scope", answer(self.command(file, f"Cmd_why_in_scope {hole} noRange {quote(a)}")), re.M) for a in args}
         elif op in ("infer", "norm"):
             c = (f"Cmd_infer Simplified {hole} noRange {quote(args[0])}" if op == "infer"
                  else f"Cmd_compute DefaultCompute {hole} noRange {quote(args[0])}")
@@ -188,6 +191,9 @@ class Agda:
             have = symbols(c)
             if have & want and n.rsplit(".", 1)[-1] not in hidden:
                 score[n] = sum(map(weight, have & want)) - 0.2 * sum(map(weight, (have - want) & count.keys() - VARIABLE(have)))
+                law = LAW.search(c)                             # Commutative _+_ says as much as m + n ≡ n + m
+                if law and have - {"≡", "≈", law[0]} - {x for x in have if x.startswith("Distributes")} <= want:
+                    score[n] += 1
         best = []
         for n in sorted(score, key=lambda n: (-score[n], len(n))):
             if len(best) == PREMISES:
@@ -216,6 +222,8 @@ class Agda:
 
 RELATIONS = ["_≡_", "_≈_", "_≤_", "_<_", "_∣_", "_∈_", "_↭_", "_⊆_", "_≢_", "_≥_", "_>_", "_⇔_"]
 PREMISES = 24
+LAW = re.compile(r"\b(Commutative|Associative|\w*Identity|\w*Zero|\w*Inverse|Idempotent|Reflexive|Symmetric|Transitive|Involutive|Injective)\b|Distributes")
+PREFIXES = ("", "PE.", "E.", "P.", "Eq.", "≡.")               # usual names for PropositionalEquality
 
 
 def symbols(t):
@@ -248,8 +256,44 @@ def explicit(t):
             continue
         depth += (c in "({⦃") - (c in ")}⦄")
         part += c
-    named = re.match(r"\s*(Commutative|Associative|\w*Identity|\w*Zero|Reflexive|Symmetric|Transitive|\S*Distrib\S*|Involutive|Injective)\b", part)
+    named = LAW.search(part)
     return (0, 3) if named else (n, n)
+
+
+def contexts(side):
+    """Ways to replace one part of an expression by z, larger parts first. Agda rejects those that make no sense."""
+    ts = re.findall(r"[(){}]|[^\s(){}]+", side)
+    out = []
+    for n in range(len(ts) - 1, 0, -1):
+        for i in range(len(ts) - n + 1):
+            part = ts[i:i + n]
+            depth = [sum((x in "({") - (x in ")}") for x in part[:k]) for k in range(1, n + 1)]
+            if min(depth) >= 0 and depth[-1] == 0:
+                out.append(" ".join([*ts[:i], "z", *ts[i + n:]]))
+    return out[:150]
+
+
+def sides(goal):
+    """Both sides of an equation _≡_, or None."""
+    depth = 0
+    for k, c in enumerate(goal):
+        depth += (c in "({⦃") - (c in ")}⦄")
+        if depth == 0 and goal[k:k + 3] == " ≡ ":
+            return goal[:k], goal[k + 3:]
+    return None
+
+
+def enclosing(text, line):
+    """Names of the definitions around a line. Using one of them for the hole would usually be a circular proof."""
+    out, indent = [], None
+    for l in reversed(text.split("\n")[:line]):
+        m = re.match(r"( *)([^\s(){}]+)", l)
+        if m and not m[2].startswith("--") and (indent is None or len(m[1]) < indent):
+            out.append(m[2].removesuffix(":"))
+            indent = len(m[1])
+            if indent == 0:
+                break
+    return out
 
 
 def module_names(text):
@@ -350,7 +394,7 @@ def lemmas(goal, limit):
     return []
 
 
-def solve(root, file, hole, hidden=(), arms=("auto", "direct", "hints", "equations"), outside=True):
+def solve(root, file, hole, hidden=(), arms=("auto", "direct", "hints", "equations", "rewrite"), outside=True):
     """Cheap steps first. Only names in scope are tried; `aegle apply` is asked at the end for lemmas to import."""
     t = time.time()
     def step(op, *args):
@@ -358,10 +402,22 @@ def solve(root, file, hole, hidden=(), arms=("auto", "direct", "hints", "equatio
     r = step("context")
     if "error" in r:
         return r
-    goal = r["goal"]
+    goal, hidden = r["goal"], [*hidden, *r.get("enclosing", [])]
     out = {"goal": goal, "seconds": {}}
     scope = [e["name"] for e in goal["context"] if e["inScope"]]
     premises = []
+    def first(shapes, budget=400):
+        """The first accepted term. Where Agda cannot infer the arguments `_`, variables in scope are tried for them."""
+        res = step("try", *(wrap(" ".join([n, *["_"] * k])) for wrap, n, k in shapes)).get("results", [])
+        for x in res:
+            if x["status"] == "accepted":
+                return x["term"]
+        more = []
+        for (wrap, n, k), x in zip(shapes, res):
+            if x["status"] == "open" and k:
+                more += [wrap(" ".join([n, *a])) for a in itertools.islice(itertools.product(scope, repeat=k), 64)]
+        res = step("try", *more[:budget]).get("results", [])
+        return next((x["term"] for x in res if x["status"] == "accepted"), None)
     def attempt(arm):
         nonlocal premises
         if arm != "auto" and not premises:
@@ -370,15 +426,26 @@ def solve(root, file, hole, hidden=(), arms=("auto", "direct", "hints", "equatio
             return step("auto").get("found")
         if arm == "direct":                                     # a variable, a solver, a lemma with inferred arguments
             solvers = [n for n in ("solve-∀", "ℕ-solve-∀") if n in Path(file).read_text()]
-            terms = [*(p + "refl" for p in ("", "PE.", "E.", "P.", "Eq.", "≡.")), *scope, *solvers, *(" ".join([n, *["_"] * k]) for n, a, b in premises for k in range(a, b + 1))]
-            res = step("try", *terms).get("results", [])
-            return next((x["term"] for x in res if x["status"] == "accepted"), None)
-        glue = step("scope", *(p + n for n in ("sym", "trans") for p in ("", "PE.", "E.", "P.", "Eq."))).get("scope", {})
+            plain = [*(p + "refl" for p in PREFIXES), *scope, *solvers]
+            return first([(str, n, 0) for n in plain] + [(str, n, k) for n, a, b in premises for k in range(a, b + 1)])
+        if arm == "rewrite":                                    # cong (λ z → C) (lemma …), if both sides have the form C
+            both = sides(" ".join(goal["type"].split()))
+            cong = next((n for n, w in step("scope", *(p + "cong" for p in PREFIXES)).get("scope", {}).items() if w), None)
+            if not both or not cong:
+                return None
+            shared = step("try", *(f"{cong} (λ z → {c}) _" for c in contexts(both[0]))).get("results", [])
+            sym = next((n for n, w in step("scope", *(p + "sym" for p in PREFIXES)).get("scope", {}).items() if w), None)
+            lemma = [(n, k) for n, a, b in premises for k in range(a, b + 1)]
+            for x in [x["term"][:-1] for x in shared if x["status"] != "rejected"][:6]:
+                found = first([(lambda t, x=x: f"{x}({t})", *l) for l in lemma]
+                              + [(lambda t, x=x: f"{x}({sym} ({t}))", *l) for l in lemma if sym])
+                if found:
+                    return found
+            return None
+        glue = step("scope", *(p + n for n in ("sym", "trans") for p in PREFIXES)).get("scope", {})
         glue = [n for n, where in glue.items() if where] if arm == "equations" else []
         if arm == "equations":                                  # the same lemmas from right to left
-            flip = [f"{g} ({' '.join([n, *['_'] * k])})" for g in glue if g.endswith("sym") for n, a, b in premises for k in range(a, b + 1)]
-            res = step("try", *flip).get("results", [])
-            found = next((x["term"] for x in res if x["status"] == "accepted"), None)
+            found = first([(lambda t, g=g: f"{g} ({t})", n, k) for g in glue if g.endswith("sym") for n, a, b in premises for k in range(a, b + 1)])
             if found:
                 return found
         names = [n for n, *_ in premises]
