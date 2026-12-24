@@ -5,6 +5,7 @@
 # prepare-local-index) and AEGLE (the installed executable).
 set -euo pipefail
 root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+case ${1-} in agda-slow|agda-session|agda-wait) exec "$root/tools/$1" "${@:2}";; esac
 source "$root/generated/active"
 export DATABASE_URL AGDA_DIR="$INPUTS/agda"
 export aegle_app_datadir="$root/aegle-app" aegle_postgres_datadir="$root/aegle-postgres"

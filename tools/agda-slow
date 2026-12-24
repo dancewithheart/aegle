@@ -5,6 +5,7 @@
 
 Agda reports which part of FILE it checks. The time until its next report is counted for the definition that contains
 this part. `agda --profile=definitions` gives exact times, but prints them only when the check ends normally.
+Imports without a valid interface are checked first; they are named and do not count for the limit.
 If FILE has a valid interface, Agda loads it and there is nothing to report. If the check ends without errors, Agda writes
 the interface, as after a normal check. This program takes no lock: agda-check.sh calls it while it holds
 its slot. Settings: MEM (heap, default 3G), AGDA. Run it in the directory of the library.
@@ -31,7 +32,7 @@ q = json.dumps(str(file), ensure_ascii=False)
 p = subprocess.Popen([agda, "--interaction-json", "--safe", "--without-K", *o.options, *more, "+RTS", f"-M{os.environ.get('MEM', '3G')}", "-A64M", "-RTS"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 p.stdin.write(f"IOTCM {q} Interactive Direct (Cmd_load {q} [])\n".encode()); p.stdin.flush()
-spent, now, since, own, buf, end = {}, None, None, None, b"", ""
+spent, now, since, own, buf, end, deps = {}, None, None, None, b"", "", 0
 while not end:
     wait = 5 if own is None else max(0, own + o.limit - time.time())
     if own is not None and wait == 0: end = f"stopped after {o.limit:g} s"; break
@@ -42,7 +43,11 @@ while not end:
     for l in lines:
         t = time.time()
         if b"RunningInfo" in l and str(file).encode() in l: own = since = t
-        elif own is not None and b'"typechecks"' in l:
+        elif b"RunningInfo" in l and (m := re.search(rb"Checking (\S+)", l)):      # an import: FILE waits
+            own, deps = None, deps + 1
+            print(f"agda-slow: first the import {m[1].decode()}", file=sys.stderr)
+        elif b'"typechecks"' in l:
+            if own is None: own = since = t
             try: r = json.loads(l[l.index(b"{"):])["info"]["payload"][0]["range"][0]
             except (ValueError, KeyError, IndexError): continue
             if now is not None: spent[now] = spent.get(now, 0) + t - since
@@ -51,6 +56,7 @@ while not end:
         elif b'"kind":"Error"' in l: end = "the check ended with an error"
 p.kill()
 if now is not None: spent[now] = spent.get(now, 0) + time.time() - since
+if deps: print(f"agda-slow: {deps} imports had no valid interface and were checked first")
 print(f"agda-slow: {file.name}: {end}" + (f" while checking {now}" if now and "ended with" not in end and end != "the check ended" else ""))
 for n, t in sorted(spent.items(), key=lambda x: -x[1])[:5]:
     if t >= 0.5: print(f"  {t:6.1f} s  {n}")
