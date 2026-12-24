@@ -10,7 +10,7 @@ if [[ ${1-} == --sync ]]; then
   dir=$(realpath "$2"); stamp=$(dirname "$self")/../generated/sync.$(basename "$dir"); next=$(mktemp)
   newer=(); [[ -e $stamp ]] && newer=(-newer "$stamp")
   mapfile -t found < <(cd "$dir" && find _build/*/agda/src -name '*.agdai' "${newer[@]}" -printf '%P\n' |
-    while read -r i; do f=$dir/src/${i%.agdai}.agda; [[ -e $f ]] && echo "$f"; done)
+    while read -r i; do f=$dir/src/${i%.agdai}.agda; [[ -e $f ]] && echo "$f"; done | sort -u)
   mv "$next" "$stamp"; echo "aegle-add-later: ${#found[@]} files queued"; set -- "${found[@]}"
 elif [[ ${1-} == - ]]; then mapfile -t found; set -- "${found[@]}"; fi
 if [[ ${1-} != --work ]]; then
