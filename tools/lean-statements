@@ -18,7 +18,7 @@ DB = os.environ.get("LEAN_DATABASE", "postgresql:///aegle_all?host=/var/run/post
 HOME = Path.home() / "agda_research"
 SCHEMA = """create schema if not exists lean;
 create table if not exists lean.files (id bigint generated always as identity primary key, repo text, path text, hash text, unique (repo, path));
-create table if not exists lean.statements (file bigint references lean.files on delete cascade, line int, kind text, name text, statement text,
+create table if not exists lean.statements (id bigint generated always as identity primary key, file bigint not null references lean.files on delete cascade, line int, kind text, name text, statement text,
   assumed boolean, digest text, words text[]);
 alter table lean.files add column if not exists words text[];
 create index if not exists files_words on lean.files using gin (words);
@@ -124,7 +124,7 @@ def add(repos):
             def flush():
                 nonlocal files, rows
                 script(f"begin;\ncopy lean.files (id, repo, path, hash, words) from stdin;\n{files.getvalue()}\\.\n"
-                       f"copy lean.statements from stdin;\n{rows.getvalue()}\\.\ncommit;\n")
+                       f"copy lean.statements (file, line, kind, name, statement, assumed, digest, words) from stdin;\n{rows.getvalue()}\\.\ncommit;\n")
                 files, rows = io.StringIO(), io.StringIO()
             for k, (r, p, h, found) in enumerate(pool.imap_unordered(read, new, 32)):
                 files.write("\t".join(map(escape, (first + k, r, os.path.relpath(p, root), h, path_words(os.path.relpath(p, root))))) + "\n")
@@ -183,16 +183,16 @@ def find(query, repo, limit, by_file):
     while size and len(rows) < limit and size >= (len(ws) + 1) // 2:  # all words first, then every choice of fewer words
         found = []
         for c in itertools.combinations(ws, size):
-            found.append(f"(select s.ctid, s.* from lean.statements s where s.words @> {q(c)} limit {ROWS})")
+            found.append(f"(select s.* from lean.statements s where s.words @> {q(c)} limit {ROWS})")
             # Or the file name supplies one word (start from the statements), or two or more (start from the files).
-            joined = "select s.ctid, s.* from lean.files f join lean.statements s on s.file = f.id where"
+            joined = "select s.* from lean.files f join lean.statements s on s.file = f.id where"
             if size == 1: found.append(f"({joined} f.words @> {q(c)} limit {ROWS})")
             for w in c if size > 1 else ():
                 found.append(f"({joined} s.words @> {q([x for x in c if x != w])} and f.words @> {q([w])} limit {ROWS})")
             for two in itertools.combinations(c, 2):
                 found.append(f"({joined} f.words @> {q(two)} and s.words || f.words @> {q(c)} limit {ROWS})")
         rows = psql(f"""select f.repo, f.path, s.line, s.kind, s.name, s.assumed, s.digest, s.statement, array_to_string(s.words, ' '), array_to_string(f.words, ' ')
-                        from (select distinct on (ctid) * from ({" union all ".join(found)}) x) s join lean.files f on f.id = s.file where true{where}""").splitlines()
+                        from (select distinct on (id) * from ({" union all ".join(found)}) x) s join lean.files f on f.id = s.file where true{where}""").splitlines()
         size -= 1
     size += 1
     best = {}
