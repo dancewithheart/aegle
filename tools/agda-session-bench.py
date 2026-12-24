@@ -29,7 +29,7 @@ for f in files:
     (work / "src" / f"{name}.agda").write_text(re.sub(rf"(?m)^module {re.escape(mod)}\b", f"module {name}", t[:m.start(4)] + "{!!}" + t[m.end(4):]))
     goals.append({"file": name, "module": mod, "lemma": m[1], "statement": m[2], "proof": m[4]})
 (work / "goals.json").write_text(json.dumps(goals, ensure_ascii=False, indent=1))
-ARMS = ("auto", "direct", "hints", "equations")
+ARMS = ("auto", "direct", "hints", "equations", "rewrite")
 for g in goals:
     f = work / "src" / f"{g['file']}.agda"
     t = time.time(); q = S.ask(work, {"op": "goals", "file": str(f)}); g["load"] = round(time.time() - t, 1)
