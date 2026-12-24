@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Query the local index without any setup, for example
 #   tools/aegle-local find 'x ≤ y → y ≤ x → x ≡ y'
-# generated/active sets DATABASE_URL, INPUTS (the directory written by
+# generated/active (or $AEGLE_ACTIVE) sets DATABASE_URL, INPUTS (the directory written by
 # prepare-local-index) and AEGLE (the installed executable).
 set -euo pipefail
 root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 case ${1-} in agda-slow|agda-session|agda-wait) exec "$root/tools/$1" "${@:2}";; esac
-source "$root/generated/active"
+source "${AEGLE_ACTIVE:-$root/generated/active}"
 export DATABASE_URL AGDA_DIR="$INPUTS/agda"
 export aegle_app_datadir="$root/aegle-app" aegle_postgres_datadir="$root/aegle-postgres"
 # Current sources, for declarations that are not indexed: the checkout around
