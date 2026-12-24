@@ -177,7 +177,8 @@ else stays as it is. A file that has no current interface is refused.
   libraries it depends on.
 - If a module differs between checkouts, the index has the version added last.
 - Definitions are transparent as with `transparent_defs: auto`; `except` is not read.
-- Processes that write to one database take turns.
+- Processes that write to one database take turns. `tools/aegle-add-later FILE…` queues files
+  for one background process and returns at once, for use after each successful check.
 
 A later `aegle index` keeps the added modules whose sources and imports agree with its own,
 and does not load them again.

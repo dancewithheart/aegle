@@ -19,5 +19,5 @@ if [[ -z ${AEGLE_SOURCES+set} ]]; then
   export AEGLE_SOURCES
 fi
 limits=(-A16M -N4)
-if [[ ${1-} == add ]]; then limits=(-A16M -N2 -M4G); fi
+if [[ ${1-} == add ]]; then limits=(-A16M -N2 -M${AEGLE_HEAP:-4G}); fi
 exec "$AEGLE" "$@" +RTS "${limits[@]}" -RTS

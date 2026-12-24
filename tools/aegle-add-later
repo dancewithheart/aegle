@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# aegle-add-later FILE…: add checked files to the local index in the background.
+# Returns at once. At most one process runs, and it adds all waiting files of a
+# library together. Output: $AEGLE_QUEUE/log (default /tmp/aegle-queue-UID).
+set -uo pipefail
+self=$(readlink -f "$0"); queue=${AEGLE_QUEUE:-/tmp/aegle-queue-$UID}; mkdir -p "$queue/new"
+if [[ ${1-} != --work ]]; then
+  for f in "$@"; do f=$(realpath "$f") && printf '%s\n' "$f" > "$queue/new/$(md5sum <<< "$f" | cut -c1-32)"; done
+  # close the locks that a calling script may hold on other descriptors
+  (for fd in /proc/self/fd/*; do n=${fd##*/}; ((n > 2)) && eval "exec $n>&-"; done
+   exec setsid nohup "$self" --work > /dev/null 2>&1 < /dev/null) 2> /dev/null &
+  exit 0
+fi
+add=${AEGLE_ADD:-"$(dirname "$self")/aegle-local add"}
+while [[ -n $(ls "$queue/new") ]]; do
+  exec 9> "$queue/lock"; flock -n 9 || exit 0      # the running process takes the file
+  sleep "${AEGLE_WAIT:-5}"                          # checks often finish together
+  declare -A batch=()
+  for entry in "$queue"/new/*; do
+    [[ -e $entry ]] || continue
+    f=$(< "$entry"); rm -f "$entry"; root=$(dirname "$f")
+    while [[ $root != / ]] && ! compgen -G "$root/*.agda-lib" > /dev/null; do root=$(dirname "$root"); done
+    [[ $root != / ]] && batch[$root]+="$f"$'\n'
+  done
+  for root in "${!batch[@]}"; do
+    mapfile -t files < <(printf '%s' "${batch[$root]}")
+    # one file without a current interface does not stop the others
+    (cd "$root" && date +%FT%T && nice $add "${files[@]}" 9>&-) >> "$queue/log" 2>&1
+  done
+  unset batch; exec 9>&-                            # then look again: a file may have arrived
+done

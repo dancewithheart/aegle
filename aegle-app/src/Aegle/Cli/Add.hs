@@ -28,6 +28,7 @@ import System.Directory
 import System.Environment
 import System.Exit
 import System.FilePath
+import System.IO
 import System.IO.Temp (withSystemTempDirectory)
 
 data Command = Command
@@ -46,6 +47,7 @@ data LibraryFile = LibraryFile
 -- that a checkout of a library can add to the index of another copy of it.
 add :: Command -> IO ()
 add Command {..} = do
+  hSetBuffering stdout LineBuffering
   paths <- for files \file -> do
     exists <- doesFileExist file
     unless exists $ die ("No file " <> file)
