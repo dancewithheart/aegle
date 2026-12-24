@@ -3,7 +3,9 @@ module ImportTests (importTests) where
 
 import Aegle.Cli.Import
 import Aegle.Cli.Names
-import Aegle.Cli.Outline
+import Aegle.Cli.Outline.Parser
+import Aegle.Cli.Scan
+import Aegle.Cli.Source (Source (..))
 import Aegle.Core.Name
 import Aegle.Prelude
 import Data.Map.Strict qualified as M
@@ -14,7 +16,15 @@ import Test.Tasty.HUnit
 
 importTests :: [TestTree]
 importTests =
-  [ testCase "import statements are read with their directives" $ do
+  [ testCase "declarations of nested modules are found in the source" $ do
+      let source = "module Demo (A : Set) where\nmodule Limit (n : ℕ) where\n  w-unique : A\n  private\n    hidden : A\nother : A\n"
+          find q = [(qualifiedName h, h.line) | h <- hitsIn "Demo.agda" "Demo" q source]
+      find "w-unique" @?= [("Demo.Limit.w-unique", 3)]
+      find "Limit.w-unique" @?= [("Demo.Limit.w-unique", 3)]
+      find "Demo.w-unique" @?= []
+      find "hidden" @?= []
+      map (.source.modules) (hitsIn "Demo.agda" "Demo" "w-unique" source) @?= [["module Demo (A : Set) where", "module Limit (n : ℕ) where"]]
+  , testCase "import statements are read with their directives" $ do
       let source =
             T.unlines
               [ "module Demo where",

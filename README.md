@@ -316,6 +316,15 @@ aegle outline Data.Nat.Properties ⊔-comm
 aegle outline src/Example.agda
 ```
 
+`AEGLE_SOURCES` lists source directories, separated by colons, that can be newer than
+the index. If `lookup` or `import` finds nothing in the index, it reads these and marks
+the result `source scan, not indexed`. `outline` reads them first. For a module that
+occurs in several directories, the first is used. `tools/aegle-local` sets the variable:
+the checkout around the working directory comes first.
+
+`lookup` finds unindexed names also by a part of their path, such as `Limit.bound`, and
+`outline` accepts a module inside a file, such as `Example.Limit`.
+
 ### Lemmas that apply
 
 `aegle apply` finds lemmas that prove a goal, and lists the premises that remain. Variables of the lemma stand for terms of the goal:

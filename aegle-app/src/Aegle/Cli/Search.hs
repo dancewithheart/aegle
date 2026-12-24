@@ -19,6 +19,8 @@ module Aegle.Cli.Search
 where
 
 import Aegle.Cli.Names
+import Aegle.Cli.Scan (Hit (..), scan)
+import Aegle.Cli.Scan qualified as Scan
 import Aegle.Cli.Source
 import Aegle.Core.Isomorphism
 import Aegle.Core.Name
@@ -108,6 +110,14 @@ encodeResults n rows = JSON.encode $
   where
     (items, rest) = splitAt n rows
 
+-- | Results of a source scan are marked, since they are not indexed.
+encodeHits :: Int -> [Hit] -> BL.ByteString
+encodeHits n hits = JSON.encode $
+  JSON.object
+    [ "results" .= [JSON.object (["name" .= Scan.qualifiedName h, "file" .= h.file, "line" .= h.line, "indexed" .= False] <> sourceJSON (Just h.source)) | h <- take n hits],
+      "truncated" .= not (null (drop n hits))
+    ]
+
 lookupDeclaration :: Lookup -> IO ()
 lookupDeclaration Lookup {..} = do
   n <- displayLimit output
@@ -122,7 +132,15 @@ lookupDeclaration Lookup {..} = do
   readSource <- sourceReader
   let (items, rest) = splitAt n rows
   sources <- for items readSource
-  if output.json then BL.putStrLn (encodeResults n (zip3 items (repeat []) sources <> [(item, [], Nothing) | item <- rest])) else do
+  let encoded = encodeResults n (zip3 items (repeat []) sources <> [(item, [], Nothing) | item <- rest])
+  hits <- if null rows && isNothing output.library then scan qualifiedName else pure []
+  if output.json then BL.putStrLn (if null hits then encoded else encodeHits n hits) else if not (null hits) then do
+    putStrLn "Source scan, not indexed:"
+    for_ (take n hits) \h ->
+      Prettyprinter.Render.Terminal.putDoc $
+        pretty (Scan.qualifiedName h) <> line <> indent 2 (pretty h.file <> ":" <> pretty h.line) <> line <> sourceDoc h.source
+    unless (null (drop n hits)) $ hPutStrLn stderr "More matches available"
+  else do
     when (null items) $
       putStrLn $
         "No declaration is called " <> T.unpack qualifiedName <> "."

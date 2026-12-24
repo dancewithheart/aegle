@@ -18,12 +18,12 @@ module Aegle.Cli.Import
 where
 
 import Aegle.Cli.Names
+import Aegle.Cli.Scan (Hit (..), agdaFiles, scan)
 import Aegle.Cli.Search (withConnect)
 import Aegle.Cli.Source
 import Aegle.Core.Name
 import Aegle.Database.Backend.PostgreSQL
 import Aegle.Prelude
-import Control.Exception (IOException, try)
 import Data.Char (isAlphaNum)
 import Data.List qualified as L
 import Data.Map.Strict qualified as M
@@ -32,7 +32,6 @@ import Data.Text qualified as T
 import Data.Text.IO qualified as T
 import Hasql.Connection (Connection)
 import Hasql.Connection.Setting (Setting)
-import System.Directory
 import System.FilePath
 
 data Command = Command
@@ -193,18 +192,6 @@ librarySources = do
   imported <- for ours \(full, path) -> (path,) . foldMap importsOf <$> readText full
   pure LibrarySources {modules = S.fromList [T.replace "/" "." (T.pack (dropExtension path)) | (_, _, path) <- files], ..}
 
--- | The Agda files below a directory, relative to it.
-agdaFiles :: FilePath -> IO [FilePath]
-agdaFiles root = go ""
-  where
-    go dir = do
-      entries <- either (\(_ :: IOException) -> []) id <$> try (listDirectory (root </> dir))
-      concat <$> for [dir </> e | e <- entries, take 1 e `notElem` [".", "#", "_"]] entry
-    entry path
-      | takeExtension path == ".agda" = pure [path]
-      | hasExtension path = pure []
-      | otherwise = go path
-
 --------------------------------------------------------------------------------
 
 importNames :: Command -> IO ()
@@ -248,7 +235,11 @@ report conn LibrarySources {..} readSource exported missing = do
           let table = M.fromList [(y, m) | (m, y) <- concat available]
           pure [(m, y) | y <- take 3 (similarNames 0.75 x (M.keys table)), Just m <- [M.lookup y table]]
     _ -> pure []
-  unless (null relevant && null near && null missingAlias) do
+  hits <-
+    if null relevant && null missingAlias && T.length x > 2
+      then filter (\h -> maybe True (h.topLevel ==) qualified) <$> scan x
+      else pure []
+  unless (null relevant && null near && null missingAlias && null hits) do
     T.putStrLn $ missing.name <> fold ["  (line " <> T.pack (show n) <> ")" | Just (_, n) <- [missing.place], n > 0]
     for_ qualified \m -> T.putStrLn ("  not in " <> m)
     case missingAlias of
@@ -258,10 +249,17 @@ report conn LibrarySources {..} readSource exported missing = do
         signature (T.intercalate "." (s.file : [s.inner | not (T.null s.inner)])) s.name
         let rest = take 3 [r | r <- drop 1 relevant, r.count > 0 || s.count == 0]
         unless (null rest) $ T.putStrLn ("  or from " <> T.intercalate ", " [r.file <> foldMap ("." <>) [r.inner | not (T.null r.inner)] <> files r.count | r <- rest])
+    for_ (take 3 hits) \h -> do
+      T.putStrLn ("  " <> scanned h <> "  -- source scan, not indexed: " <> T.pack h.file)
+      T.putStrLn ("    " <> T.take 240 h.source.declaration)
     unless (null near) do
       T.putStrLn "  similar names:"
       for_ near \(m, y) -> signature m y
   where
+    scanned :: Hit -> T.Text
+    scanned h
+      | T.null h.inner = "open import " <> h.topLevel <> " using (" <> h.name <> ")"
+      | otherwise = "in module " <> h.inner <> " of " <> h.topLevel
     statement imports s
       | not (T.null s.inner) = "in module " <> s.inner <> " of " <> s.file <> files s.count
       | Just i <- L.find (\i -> i.imported == s.file && i.opened && isJust i.using) imports =
