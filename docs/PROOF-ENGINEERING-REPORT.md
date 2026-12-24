@@ -295,6 +295,9 @@ measured.
 
 | Date | Change | Commit | Before | After | Method |
 |---|---|---|---|---|---|
+| 2026-12-24 | `lean-statements` marks proofs that name a classical principle (`CLASSICAL`) and ranks them a little lower | this commit | no mark | 10 of 400 sampled proofs carry the mark | text of the proof only; classical axioms used through lemmas or `simp` are not seen, so no mark does not mean constructive |
+| 2026-12-24 | All chosen Lean repositories loaded: 10.2 million statements, 5.3 GB | none (data) | 14 queries: 8 first, 10 in the first 5, 12 in the first 50 | 7 first, 9 in the first 5, 12 in the first 50 | same queries; four of them, with one result asked for, take about 1 s each; the ranking test asks for 20,000 and takes up to 74 s |
+| 2026-12-24 | `agda-wait FILE`: return when the check of a working tree has ended | `79c23f3` | agents slept a guessed time: 6.0 h of sleeps in 24 h outlasted the check, 3.1 h too long, median 50 s | returns about 1 s after the check; effect on agents not measured yet | agent transcripts matched with the check log |
 | 2026-12-24 | `lean-statements`: search about five million Lean statements, read as text | `2877e2b` | statement text only: 6 of 14 sources first, 7 in the first 50 | common words dropped, file names read: 8 first, 10 in the first 5, 12 in the first 50 | 14 theorems ported earlier, so the source is known; queries written knowing the sources, so optimistic |
 | 2026-12-24 | `lean-statements` starts from the statements when the file name supplies one word | `2877e2b` | 14 queries about 73 s, slowest 38 s | 32 s, slowest 10 s; same ranks | same queries, one run each; the first run also read from disk |
 | 2026-12-24 | `agda-slow` names slow definitions also when the check does not finish | `dc3ac46` | exit 77 or 251 names no definition | names them within 60 s | `PolygonHull`: 31.3 s for the lemma to which Agda's own profile gives 24.8 s |
