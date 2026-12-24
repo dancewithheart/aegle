@@ -295,6 +295,10 @@ measured.
 
 | Date | Change | Commit | Before | After | Method |
 |---|---|---|---|---|---|
+| 2026-12-24 | `agda-session solve` tries nearby lemmas, reflexivity under module aliases, and parts of the goal | `e368900` | trial goals 0 of 20; random lemmas 25 of 38 in 283 s | trial goals 8 of 20; random lemmas the same 25 of 38 in 389 s | methods `direct` and `equations`; the changes were made while looking at the trial goals, so only the random lemmas (seeds 71, 72) are an independent test, and they show no gain |
+| 2026-12-24 | `agda-session` prints only instantiated modules for its table of lemmas | `e368900` | 48.9 s | 12.8 s | one goal of `DegreeBudget`, each question timed; the slow version was never released |
+| 2026-12-24 | `find` reads a single letter as a variable, not as the operator `_P_` | `7a227f8` | `All P xs → x ∈ xs → P x` finds nothing | finds `All.lookup` | 37 tests; four queries with other operators give the same results |
+| 2026-12-24 | `lookup` accepts the last part of a module name | `7a227f8` | `All.tabulate` not found, 2.3 s | found, 0.3 s | five names, old and new program |
 | 2026-12-24 | Trial: four small agents on 20 lemmas that `agda-session` had not proved | none | 0 of 20 (`agda-session`) | 20 of 20, 44 to 80 s per agent in parallel | statements compared, all files checked again; easy lemmas, no comparison with the present way of working |
 | 2026-12-24 | `agent-stats` counts sleeping separately | this commit | hidden under "read" | 12.8 % of tokens in steps that sleep | ATG transcripts of three days; weights: output 5, cache write 1.25, cache read 0.1 |
 | 2026-12-24 | `outline` accepts part of a module name | `3c13388` | full name required | any part | 36 tests pass |
