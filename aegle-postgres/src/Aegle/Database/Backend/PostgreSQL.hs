@@ -23,6 +23,7 @@ module Aegle.Database.Backend.PostgreSQL
     ExportedItem (..),
     exportItems,
     lookupItems,
+    moduleImporters,
     statementUsers,
     namesWithParts,
     moduleExports,
@@ -960,6 +961,19 @@ lookupItems conn name library limit =
       <> foldMap (\lib -> " AND split_part(i.canonical_name, ';', 1) = " <> Snippet.param lib) library
       <> " ORDER BY i.canonical_name, i.module_name, i.position, i.id LIMIT "
       <> Snippet.param (fromIntegral limit :: Int64)
+
+-- | How many indexed modules import each of the given modules.
+moduleImporters :: Connection -> [T.Text] -> IO (M.Map T.Text Int64)
+moduleImporters conn modules =
+  fmap (M.fromList . V.toList) . orThrow $ flip run conn $
+    statement
+      (V.fromList modules)
+      [vectorStatement|
+        SELECT m :: text, count(*) :: int8
+        FROM unnest($1 :: text[]) AS m
+        JOIN module_metadata ON position('"' || m || '"' IN metadata) > 0
+        GROUP BY m
+      |]
 
 -- | The declarations whose statement mentions one of the given constants,
 -- written @Module.name@, in insertion order. The database first discards the

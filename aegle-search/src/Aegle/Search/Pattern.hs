@@ -638,6 +638,8 @@ isNot c = snd (splitQualifier c.written) == "¬_"
 data Rank = Rank
   { -- | 0 in the conclusion, 1 as a hypothesis, 2 elsewhere.
     place :: Int,
+    -- | How many variables stand for the same term as another one.
+    coincident :: Int,
     -- | The sides of an equation were exchanged.
     reversed :: Bool,
     -- | Variables whose type could not be compared with the pattern.
@@ -695,6 +697,7 @@ matchQuery defs q statement = combine <$> traverse (listToMaybe . part) q.patter
       Rank
         { place = foldl' max 0 [r.place | r <- rs],
           reversed = or [r.reversed | r <- rs],
+          coincident = sum [r.coincident | r <- rs],
           unchecked = sum [r.unchecked | r <- rs],
           extraHypotheses = foldl' max 0 [r.extraHypotheses | r <- rs],
           size = termSize statement
@@ -709,8 +712,8 @@ matchQuery defs q statement = combine <$> traverse (listToMaybe . part) q.patter
             <> [(2, M.empty, concat [subterms d a | v <- take 1 vs, (d, a) <- v.hypotheses <> [(length v.hypotheses, v.conclusion)]])]
         (reversed, p) <- (False, p) : [(True, p') | place == 0, Just p' <- [flipEquation p]]
         (d, t) <- candidates
-        _ <- match defs' d p t M.empty
-        pure Rank {unchecked = 0, extraHypotheses = 0, size = 0, ..}
+        subst <- match defs' d p t M.empty
+        pure Rank {coincident = coincidences subst, unchecked = 0, extraHypotheses = 0, size = 0, ..}
 
 -- | Match a pattern against a whole statement: the conclusions must match, and
 -- each premise of the pattern must match a different hypothesis, in any order.
@@ -722,9 +725,9 @@ matchWhole defs p View {..} = do
     ((False,) <$> match defs depth target conclusion M.empty)
       <> [(True, s) | Just target' <- [flipEquation target], s <- match defs depth target' conclusion M.empty]
   (subst, used) <- foldM premise (subst, S.empty) premises
-  (_, used, unchecked) <- foldM binder (subst, used, 0) binders
+  (subst, used, unchecked) <- foldM binder (subst, used, 0) binders
   let extraHypotheses = length [() | (i, a) <- hypotheses, not (isU a), i `S.notMember` used, i `S.notMember` mentioned]
-  pure Rank {place = 0, size = 0, ..}
+  pure Rank {place = 0, coincident = coincidences subst, size = 0, ..}
   where
     depth = length hypotheses
 
@@ -763,6 +766,11 @@ matchWhole defs p View {..} = do
         where
           (bs, ps, c) = telescope b
       c -> ([], [], c)
+
+-- | @map f xs ≡ map g xs@ is about two functions, so a statement that has one
+-- function in both places is a worse match.
+coincidences :: Subst -> Int
+coincidences subst = M.size subst - S.size (S.fromList (quote (Level 10000) <$> M.elems subst))
 
 patternVars :: Pattern -> S.Set T.Text
 patternVars p = S.fromList [x | PVar x <- subpatterns p]

@@ -36,6 +36,7 @@ import Data.Set qualified as S
 import Aegle.Search as Search
 import Aegle.Search.Term
 import Control.Exception
+import Data.Map.Strict qualified as M
 import Data.Text qualified as T
 import Hasql.Connection
 import Hasql.Connection.Setting
@@ -125,7 +126,15 @@ lookupDeclaration Lookup {..} = do
     die "Expected a name such as +-comm or Data.Nat.Properties.+-comm"
   let (qualifier, unqualified) = splitName qualifiedName
   (rows, others) <- withConnect connSetting $ \conn -> do
-    rows <- lookupItems conn qualifiedName output.library (n + 1)
+    -- a name without a module can be common: list the most imported modules first
+    rows <-
+      if T.null qualifier
+        then do
+          found <- lookupItems conn qualifiedName output.library (max 200 (min (n + 1) 10000))
+          importers <- if length found > 1 then moduleImporters conn (nubOrd [coerce r.moduleName | r <- found]) else pure mempty
+          let key r = Down (M.findWithDefault 0 (coerce r.moduleName) importers)
+          pure (take (n + 1) (sortOn key found))
+        else lookupItems conn qualifiedName output.library (n + 1)
     others <- if null rows then take 8 . namesLike unqualified <$> declaredNames conn else pure []
     declarations <- for others \x -> (x,) . modulesOf qualifier <$> lookupItems conn x output.library 200
     pure (rows, [(x, ms) | (x, ms@(_ : _)) <- declarations])
@@ -139,6 +148,7 @@ lookupDeclaration Lookup {..} = do
     for_ (take n hits) \h ->
       Prettyprinter.Render.Terminal.putDoc $
         pretty (Scan.qualifiedName h) <> line <> indent 2 (pretty h.file <> ":" <> pretty h.line) <> line <> sourceDoc h.source
+          <> (if take 1 (T.words h.source.declaration) `elem` [["module"], ["record"], ["data"]] then indent 2 ("contents: outline" <+> pretty (Scan.qualifiedName h)) <> line else mempty)
     unless (null (drop n hits)) $ hPutStrLn stderr "More matches available"
   else do
     when (null items) $

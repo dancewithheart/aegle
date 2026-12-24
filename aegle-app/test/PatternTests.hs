@@ -52,6 +52,12 @@ patternTests =
       "x ≤ y → x ≤ y → x ≡ y" `misses` antisym
       extra "x ≤ y → x ≡ y" antisym @?= Just 1
       extra "x ≤ y → y ≤ x → x ≡ y" antisym @?= Just 0
+  , testCase "different variables for the same term are a worse match" $ do
+      let same = nat "x" (eq (plus (Var 0) (Var 0)) (Var 0))
+          distinct = nat "x" (nat "y" (eq (plus (Var 1) (Var 0)) (Var 1)))
+      (.coincident) <$> rank "x + y ≡ x" same @?= Just 1
+      (.coincident) <$> rank "x + y ≡ x" distinct @?= Just 0
+      assertBool "the order of ranks" (rank "x + y ≡ x" distinct < rank "x + y ≡ x" same)
   , testCase "definitions in the statement are unfolded" $ do
       let statement = con "Commutative" `App` con "Nat" `App` con "_+_"
       "x + y ≡ y + x" `matches` statement
