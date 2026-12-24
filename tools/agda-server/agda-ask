@@ -1,0 +1,22 @@
+#!/bin/bash
+# Check files with the running agda-server. Usage: [LIMIT=60] agda-ask RUNDIR FILE...
+# Exit code: 0 all pass; otherwise that of the last failure (42 error, 251 memory, 124 time limit, 69 no server).
+run=$1; shift; rc=0
+server=$(cat "$run/server.pid" 2>/dev/null); kill -0 "$server" 2>/dev/null || { echo "agda-ask: no server in $run" >&2; exit 69; }
+for f; do
+  f=$(realpath "$f"); out=$(mktemp "$run/job.XXXXXX")
+  trap 'p=$(cat "$out.pid" 2>/dev/null) && [ ! -e "$out.exit" ] && kill "$p"; rm -f "$out"*' EXIT
+  printf '%s\t%s\n' "$out" "$f" > "$run/pipe"
+  t=$(date +%s%N); e=
+  until [ -e "$out.exit" ]; do
+    sleep 0.05
+    [ $(( ($(date +%s%N) - t) / 1000000000 )) -ge "${LIMIT:-60}" ] && { e=124; break; }
+    kill -0 "$server" 2>/dev/null || { e=69; break; }
+  done
+  [ -n "$e" ] || e=$(cat "$out.exit")
+  cat "$out"; echo "agda-ask: exit $e after $(( ($(date +%s%N) - t) / 1000000 )) ms: $f" >&2
+  p=$(cat "$out.pid" 2>/dev/null) && [ ! -e "$out.exit" ] && kill "$p" &&
+    for _ in $(seq 40); do [ -e "$out.exit" ] && break; sleep 0.05; done   # the server writes it last
+  rm -f "$out"*; [ "$e" = 0 ] || rc=$e
+done
+exit $rc

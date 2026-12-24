@@ -1,0 +1,22 @@
+separate parallel=False: 69.2 s, peak 1824 MB
+separate parallel=True: 29.4 s, peak 7709 MB
+   loaded 6.94222573103616
+   collected 1.087502099107951e-2
+   already checked while loading: []
+   Arithmetic/WListDomain checked 1.0876621680217795
+   Arithmetic/WidthFlat checked 2.238969202968292
+   Arithmetic/EdgeCutPoints checked 5.03056836797623
+   Arithmetic/A10Towers checked 1.9361153909703717
+   Arithmetic/PlanarModelNEExample checked 0.7143901510280557
+   Arithmetic/A10AllFinal checked 27.41791329602711
+forked ('-M6G', '-A64M', '-N1'): load 7.0 s, checks 28.4 s, peak 2429 MB, private [106, 107, 114, 121, 177, 1008, 1369] MB
+   loaded 7.61726050497964
+   collected 1.1323406011797488e-2
+   already checked while loading: []
+   Arithmetic/WListDomain checked 1.3356549669988453
+   Arithmetic/WidthFlat checked 2.348339907999616
+   Arithmetic/EdgeCutPoints checked 4.165792255022097
+   Arithmetic/A10Towers checked 1.7099118810147047
+   Arithmetic/PlanarModelNEExample checked 0.7924209749908186
+   Arithmetic/A10AllFinal checked 28.99794416601071
+forked ('-M6G', '-A64M', '-O4G', '-N1'): load 7.6 s, checks 29.9 s, peak 2479 MB, private [105, 112, 123, 177, 1002, 1426] MB
