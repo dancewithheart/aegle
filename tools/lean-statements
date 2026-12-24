@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Lean statements as written, next to the Agda index: a list of theorems to port, not of lemmas that Agda can use.
+
+  lean-statements add REPO…          read the changed files of ~/agda_research/REPO
+  lean-statements find WORD…         best matches first; words of names (det, rank) or symbols of statements (∑, ⊗)
+      --repo REPO   --limit N   --files (one line for each file)
+
+The text of the files is read; Lean is not run. A statement can depend on `variable` lines above it, so open the file
+before a port. `assumed` marks axioms, proofs with `sorry`, and PaperLib's megatheorems with their corollaries.
+"""
+import argparse, itertools, hashlib, io, math, multiprocessing, os, re, subprocess, sys, time
+from pathlib import Path
+DB = os.environ.get("LEAN_DATABASE", "postgresql:///aegle_all?host=/var/run/postgresql")
+HOME = Path.home() / "agda_research"
+SCHEMA = """create schema if not exists lean;
+create table if not exists lean.files (id bigint generated always as identity primary key, repo text, path text, hash text, unique (repo, path));
+create table if not exists lean.statements (file bigint references lean.files on delete cascade, line int, kind text, name text, statement text,
+  assumed boolean, digest text, words text[]);
+alter table lean.files add column if not exists words text[];
+create index if not exists files_words on lean.files using gin (words);
+create index if not exists statements_file on lean.statements (file);
+create index if not exists statements_words on lean.statements using gin (words);"""
+COMMENT = re.compile(r"/-.*?-/|--[^\n]*", re.S)
+DECL = re.compile(r"^(?P<mods>(?:@\[[^\]]*\]\s*|private\s+|protected\s+|noncomputable\s+|nonrec\s+|public\s+)*)(?P<kind>theorem|lemma|axiom)\s+(?P<name>[^\s:({\[⦃]+)", re.M)
+SCOPE = re.compile(r"^(namespace|section|end|noncomputable section|public section)\b[ \t]*([^\s]*)", re.M)
+WORD = re.compile(r"[A-Za-z]+|[α-ωΑ-Ω]+|[^\sA-Za-z0-9α-ωΑ-Ω(){}\[\]⦃⦄⟨⟩,.:;_'\"₀-₉ₐ-ₜ⁰-⁹|@!?`#$&%/\\-]")
+PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+ROWS = 20000                                                    # at most this many statements are ranked for each choice of words
+COMMON = set("fun by type sort prop let in if then else with the of and for at to".split())
+
+
+def words(text):
+    out = set()
+    for w in WORD.findall(text):
+        for p in (PART.findall(w) or [w]) if w[0].isascii() and w[0].isalpha() else [w]:
+            if len(p) > 1 or not p.isascii():
+                out.add(p.lower())
+    return out - COMMON
+
+
+def end_of_statement(t, i):
+    depth = 0
+    for m in re.compile(r"[(\[{⦃⟨]|[)\]}⦄⟩]|:=|^\s*\||\bwhere\b|\n(?=\S)", re.M).finditer(t, i):
+        x = m[0]
+        if x[0] in "([{⦃⟨": depth += 1
+        elif x[0] in ")]}⦄⟩": depth -= 1
+        elif depth <= 0 or x == "\n": return m.start()
+    return len(t)
+
+
+def read(args):
+    repo, path, hash_ = args
+    raw = Path(path).read_text(errors="replace")
+    t = COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), raw)
+    events = sorted([(m.start(), 0, m) for m in SCOPE.finditer(t)] + [(m.start(), 1, m) for m in DECL.finditer(t)], key=lambda e: e[:2])
+    stack, out, line, at = [], [], 1, 0
+    decls = [e[0] for e in events] + [len(t)]
+    for i, (pos, isdecl, m) in enumerate(events):
+        if not isdecl:
+            if m[1] == "end": stack and stack.pop()
+            else: stack.append(m[2] if m[1] == "namespace" else "")
+            continue
+        start = m.start("kind"); stop = end_of_statement(t, m.end())
+        statement = " ".join(t[m.end():stop].split())[:4000]
+        line += t.count("\n", at, start); at = start
+        name = ".".join([*filter(None, stack), m["name"]]).split("_root_.")[-1]
+        assumed = m["kind"] == "axiom" or "megatheorem" in m["mods"] or bool(re.search(r"\bsorry\b", t[stop:decls[i + 1]]))
+        out.append((line, m["kind"], name, statement, assumed, hashlib.md5(statement.encode()).hexdigest()[:16], sorted(words(m["name"]) | words(statement))))
+    return repo, path, hash_, out
+
+
+def path_words(path):                                            # the file name and its folder
+    return sorted(set().union(*map(words, path.removesuffix(".lean").split("/")[-2:])))
+
+
+def psql(sql, data=None):
+    r = subprocess.run(["psql", DB, "-qAtX", "-F\t", "-v", "ON_ERROR_STOP=1", "-c", sql], input=data, capture_output=True, text=True)
+    if r.returncode: raise SystemExit(r.stderr)
+    return r.stdout
+
+
+def script(text):                                               # one transaction, so an interrupted load is repeated and not lost
+    r = subprocess.run(["psql", DB, "-qX", "-v", "ON_ERROR_STOP=1", "-f", "-"], input=text, capture_output=True, text=True)
+    if r.returncode: raise SystemExit(r.stderr)
+
+
+def escape(x):
+    if x is None: return "\\N"
+    if isinstance(x, list): x = "{" + ",".join('"' + w.replace("\\", "\\\\").replace('"', '\\"') + '"' for w in x) + "}"
+    if isinstance(x, bool): return "t" if x else "f"
+    return str(x).replace("\\", "\\\\").replace("\t", " ").replace("\n", "\\n").replace("\r", " ").replace("\0", "")
+
+
+def add(repos):
+    psql(SCHEMA)
+    old = [l.split("\t") for l in psql("select id, path from lean.files where words is null").splitlines()]    # loaded by an older version
+    if old:
+        script("begin;\ncreate temp table w (id bigint, words text[]);\ncopy w from stdin;\n" + "".join(f"{i}\t{escape(path_words(p))}\n" for i, p in old)
+               + "\\.\nupdate lean.files f set words = w.words from w where w.id = f.id;\ncommit;\nanalyze lean.files;\n")
+    for repo in repos:
+        t0, root = time.time(), HOME / repo
+        # git knows the content hash of each unchanged file, so an update need not read the others
+        listed = subprocess.run(["git", "-C", root, "ls-files", "-s", "*.lean"], capture_output=True, text=True).stdout.splitlines()
+        now = {l.split("\t", 1)[1]: l.split()[1] for l in listed}
+        for p in subprocess.run(["git", "-C", root, "ls-files", "-mo", "--exclude-standard", "*.lean"], capture_output=True, text=True).stdout.splitlines():
+            if (root / p).is_file(): now[p] = hashlib.sha1((root / p).read_bytes()).hexdigest()
+        old = dict(l.split("\t") for l in psql(f"select path, hash from lean.files where repo = '{repo}'").splitlines())
+        gone = [p for p in old if now.get(p) != old[p]]
+        new = [(repo, str(root / p), h) for p, h in now.items() if old.get(p) != h and (root / p).is_file()]
+        if gone:
+            psql("create temp table gone (path text); copy gone from stdin; " f"delete from lean.files f using gone g where f.repo = '{repo}' and f.path = g.path", "\n".join(map(escape, gone)) + "\n")
+        n, first = 0, int(psql("select coalesce(max(id), 0) + 1 from lean.files"))
+        with multiprocessing.Pool(int(os.environ.get("JOBS", 3))) as pool:
+            files, rows = io.StringIO(), io.StringIO()
+            def flush():
+                nonlocal files, rows
+                script(f"begin;\ncopy lean.files (id, repo, path, hash, words) from stdin;\n{files.getvalue()}\\.\n"
+                       f"copy lean.statements from stdin;\n{rows.getvalue()}\\.\ncommit;\n")
+                files, rows = io.StringIO(), io.StringIO()
+            for k, (r, p, h, found) in enumerate(pool.imap_unordered(read, new, 32)):
+                files.write("\t".join(map(escape, (first + k, r, os.path.relpath(p, root), h, path_words(os.path.relpath(p, root))))) + "\n")
+                for x in found: rows.write("\t".join(map(escape, (first + k, *x))) + "\n")
+                n += len(found)
+                if rows.tell() > 5e7: flush()
+            flush()
+        print(f"{repo}: {len(new)} files read, {len(gone)} replaced or removed, {n} statements, {time.time() - t0:.1f} s", flush=True)
+    psql("""drop table if exists lean.frequency; create table lean.frequency as select w as word, count(*) as n from lean.statements, unnest(words) w group by 1;
+            alter table lean.frequency add primary key (word); analyze lean.statements""")
+
+
+def find(query, repo, limit, by_file):
+    ws = sorted(set().union(*map(words, query)) or {q.lower() for q in query})
+    lit = "array[" + ",".join("'" + w.replace("'", "''") + "'" for w in ws) + "]::text[]"
+    n = dict((a, int(b)) for a, b in (l.split("\t") for l in psql(f"select word, n from lean.frequency where word = any({lit})").splitlines()))
+    unknown = [w for w in ws if w not in n]
+    ws = sorted((w for w in ws if w in n), key=n.get)
+    if not ws: raise SystemExit(f"no statement contains {' '.join(unknown)}")
+    total = int(psql("select greatest(reltuples, 1)::bigint from pg_class where oid = 'lean.statements'::regclass"))
+    weight = {w: math.log(1 + total / n[w]) for w in ws}
+    q = lambda xs: "array[" + ",".join("'" + w.replace("'", "''") + "'" for w in xs) + "]::text[]"
+    where = f" and f.repo = '{repo}'" if repo else ""
+    rows, size = [], len(ws)
+    while size and len(rows) < limit and size >= (len(ws) + 1) // 2:  # all words first, then every choice of fewer words
+        found = []
+        for c in itertools.combinations(ws, size):
+            found.append(f"(select s.ctid, s.* from lean.statements s where s.words @> {q(c)} limit {ROWS})")
+            # Or the file name supplies one word (start from the statements), or two or more (start from the files).
+            joined = "select s.ctid, s.* from lean.files f join lean.statements s on s.file = f.id where"
+            if size == 1: found.append(f"({joined} f.words @> {q(c)} limit {ROWS})")
+            for w in c if size > 1 else ():
+                found.append(f"({joined} s.words @> {q([x for x in c if x != w])} and f.words @> {q([w])} limit {ROWS})")
+            for two in itertools.combinations(c, 2):
+                found.append(f"({joined} f.words @> {q(two)} and s.words || f.words @> {q(c)} limit {ROWS})")
+        rows = psql(f"""select f.repo, f.path, s.line, s.kind, s.name, s.assumed, s.digest, s.statement, array_to_string(s.words, ' '), array_to_string(f.words, ' ')
+                        from (select distinct on (ctid) * from ({" union all ".join(found)}) x) s join lean.files f on f.id = s.file where true{where}""").splitlines()
+        size -= 1
+    size += 1
+    best = {}
+    for r in rows:
+        r = r.split("\t"); have = set(r[8].split(" ")); inname = words(r[4]); infile = set(r[9].split(" "))
+        extra = len(have - set(ws))
+        score = sum(weight[w] * (2 if w in inname else 1 if w in have else 0.7) for w in ws if w in have | infile) - 1.5 * math.log(1 + extra) - 0.3 * len(inname - set(ws))
+        key = r[6] if not by_file else (r[0], r[1])
+        if key not in best or best[key][0] < score: best[key] = (score, r, best.get(key, (0, 0, 0))[2] + 1)
+        else: best[key] = (*best[key][:2], best[key][2] + 1)
+    print(f"{len(rows)} statements with {f'{size} of the words ' if size < len(ws) else ''}{' '.join(ws)}" + (f"; unknown: {' '.join(unknown)}" if unknown else ""))
+    for score, r, same in sorted(best.values(), key=lambda b: -b[0])[:limit]:
+        print(f"{r[4]}{'  ASSUMED' if r[5] == 't' else ''}\n  {r[0]}/{r[1]}:{r[2]}" + (f"  ({same} {'matches' if by_file else 'equal statements'})" if same > 1 else ""))
+        if not by_file: print("  " + r[7][:400])
+
+
+if __name__ == "__main__":
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("op", choices=("add", "find")); a.add_argument("args", nargs="+")
+    a.add_argument("--repo"); a.add_argument("--limit", type=int, default=8); a.add_argument("--files", action="store_true")
+    o = a.parse_args()
+    add(o.args) if o.op == "add" else find(o.args, o.repo, o.limit, o.files)
