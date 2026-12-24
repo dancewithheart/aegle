@@ -9,6 +9,8 @@ The text of the files is read; Lean is not run. A statement can depend on `varia
 before a port. `assumed` marks axioms, proofs with `sorry`, and PaperLib's megatheorems with their corollaries.
 CLASSICAL marks a proof whose text names a classical principle or tactic (`Classical`, `by_contra`, …); such results are ranked a
 little lower. No mark does not mean constructive: lemmas and tactics such as `simp` can use classical axioms unseen.
+`Agda:` lists our modules whose comments cite the Lean file: "names it" if the theorem is named there too, so look before a port.
+A citation can be to a related result, and a port without a citation is not found.
 """
 import argparse, itertools, hashlib, io, math, multiprocessing, os, re, subprocess, sys, time
 from pathlib import Path
@@ -28,6 +30,8 @@ SCOPE = re.compile(r"^(namespace|section|end|noncomputable section|public sectio
 WORD = re.compile(r"[A-Za-z]+|[α-ωΑ-Ω]+|[^\sA-Za-z0-9α-ωΑ-Ω(){}\[\]⦃⦄⟨⟩,.:;_'\"₀-₉ₐ-ₜ⁰-⁹|@!?`#$&%/\\-]")
 PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 CLASSICAL = re.compile(r"\b(Classical|by_contra|by_contradiction|byContradiction|push_neg|not_forall|not_not)\b|^\s*(?:· *)?choose!? ", re.M)
+AGDA = "atg-sq-integrate agda-math agda-probability agda-linear-algebra agda-number-theory agda-polynomial-algebra agda-finite-fourier agda-coding-theory".split()
+VAGUE = {"Basic.lean", "Defs.lean", "Main.lean", "Lemmas.lean"}       # the file name alone does not identify the file
 ROWS = 20000                                                    # at most this many statements are ranked for each choice of words
 SKIP = {"RamanujanPetersson": "TauCeti/"}                          # an older copy of a repository that is indexed itself
 COMMON = set("fun by type sort prop let in if then else with the of and for at to".split())
@@ -142,6 +146,28 @@ def classical(repo, path, line):                                # the text from 
     return bool(CLASSICAL.search(t, start, after.start() if after else len(t)))
 
 
+def citations():                                                # Lean paths in our sources: (path, Agda file, line, text around it)
+    r = subprocess.run(["rg", "-n", "--no-heading", "-C3", "--field-match-separator=\t", "--field-context-separator=\t", "--context-separator=\t\t", "-g", "*.agda",
+                        r"\w\.lean\b", *(d for d in AGDA if (HOME / d).is_dir())], cwd=HOME, capture_output=True, text=True)
+    lines = [l.split("\t", 2) for l in r.stdout.splitlines()]
+    return [(c, f, int(n), " ".join(x[2] for x in lines[max(0, i - 3):i + 4] if x[0] == f))
+            for i, (f, n, t) in enumerate(lines) if f for c in re.findall(r"[\w/.-]*\w\.lean\b", t)]
+
+
+def cited(cites, path, name):
+    named, same = [], []
+    for c, f, n, near in cites:
+        c = c.strip("/").split("/"); mine = path.split("/"); k = 0
+        while k < min(len(c), len(mine)) and c[-1 - k] == mine[-1 - k]: k += 1
+        if k > 1 or k == 1 == len(c) and c[0] not in VAGUE:
+            hit = re.search(rf"(?<![\w']){re.escape(name.split('.')[-1])}(?![\w'])", near)
+            (named if hit else same).append(f"{f}:{n}")
+    first = {x.rsplit(":", 1)[0]: x for x in reversed(named)}      # one line for each module
+    if first: return "  Agda: names it: " + ", ".join(list(first.values())[:3])
+    first = {x.rsplit(":", 1)[0]: x for x in reversed(same)}
+    return "  Agda: cites the file: " + ", ".join(list(first.values())[:3]) if first else ""
+
+
 def find(query, repo, limit, by_file):
     ws = sorted(set().union(*map(words, query)) or {q.lower() for q in query})
     lit = "array[" + ",".join("'" + w.replace("'", "''") + "'" for w in ws) + "]::text[]"
@@ -180,9 +206,11 @@ def find(query, repo, limit, by_file):
     print(f"{len(rows)} statements with {f'{size} of the words ' if size < len(ws) else ''}{' '.join(ws)}" + (f"; unknown: {' '.join(unknown)}" if unknown else ""))
     top = sorted(best.values(), key=lambda b: -b[0])[:3 * limit if limit < 100 else limit]
     marked = [(b[0] - (1 if c else 0), b[1], b[2], c) for b in top for c in [not by_file and classical(*b[1][:3])]]
+    cites = citations()
     for score, r, same, c in sorted(marked, key=lambda b: -b[0])[:limit]:
         print(f"{r[4]}{'  ASSUMED' if r[5] == 't' else ''}{'  CLASSICAL' if c else ''}\n  {r[0]}/{r[1]}:{r[2]}" + (f"  ({same} {'matches' if by_file else 'equal statements'})" if same > 1 else ""))
         if not by_file: print("  " + r[7][:400])
+        if ours := cited(cites, r[1], r[4]): print(ours)
 
 
 if __name__ == "__main__":
