@@ -15,6 +15,7 @@ import Data.Aeson ((.=))
 import Data.Aeson qualified as JSON
 import Data.ByteString.Lazy.Char8 qualified as BL
 import Data.Char (isAlphaNum)
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Int (Int64)
 import Data.List.NonEmpty qualified as NE
 import Data.Set qualified as S
@@ -31,9 +32,9 @@ find :: Command -> IO ()
 find Command {..} = do
   n <- displayLimit output {limit = output.limit <|> Just 10}
   (result, miss, similar) <- withConnect connSetting \conn -> do
-    result <- timeout' $ findItems conn output.library query
+    result <- timeout' $ findOrExplain conn output.library query
     miss <- case result of
-      Right (pattern_, []) -> Timeout.timeout 10_000_000 $ explainMiss conn output.library pattern_
+      Right (pattern_, [], mentioned) -> Timeout.timeout 10_000_000 $ explainMiss conn output.library pattern_ mentioned
       _ -> pure Nothing
     -- a word of the query may be a part of a longer name
     let similarTo ws = fmap (fromMaybe "") $ Timeout.timeout 10_000_000 $ similarNames conn ws
@@ -45,7 +46,7 @@ find Command {..} = do
       _ | ws@(_ : _ : _) <- T.strip <$> T.splitOn "," query, all (T.all isAlphaNum) ws -> similarModules ws
       _ -> pure ""
     pure (result, miss, similar)
-  (pattern_, matches) <- either (\e -> die (displayException e <> "\n" <> T.unpack similar)) pure result
+  (pattern_, matches, _) <- either (\e -> die (displayException e <> "\n" <> T.unpack similar)) pure result
   readSource <- sourceReader
   let (shown, rest) = splitAt n (groupCopies snd matches)
       total = length shown + length rest
@@ -126,22 +127,41 @@ data Miss = Miss
     missing :: Int64
   }
 
-explainMiss :: Connection -> Maybe T.Text -> Query -> IO Miss
-explainMiss conn library query = do
+explainMiss :: Connection -> Maybe T.Text -> Query -> Mentions -> IO Miss
+explainMiss conn library query found = do
   let groups = requiredNames query
-      names = concatMap (take 1) groups
-      mentioned item = S.map (coerce . (.name)) (constants item.originalSignature)
-      mentionsAll item = all (any (`S.member` mentioned item)) groups
-      -- `_-_` can also stand for `_∸_`; prefer the names as written
-      otherNames item = length (filter (`S.notMember` mentioned item) names)
-      key item = (inExample item.canonicalName, otherNames item, T.length (T.pack (show (pretty item.originalSignature))))
-      step (n, best) items = do
-        let new = [item | item <- items, isNothing item.copyOf, mentionsAll item]
-        pure $! (n + length new, take 3 . map snd . sortOn fst $ [(key item, item) | item <- best <> new])
-  (mentions, closest) <- if null groups then pure (0, []) else foldStatements conn library [] (NE.singleton groups) step (0, [])
+  -- the search has read only the declarations whose names contain the given words
+  Mentions mentions closest <-
+    if null query.names || null groups
+      then pure found
+      else foldStatements conn library [] (NE.singleton groups) (\acc items -> evaluate (acc <> mentionsOf query items)) mempty
   large <- if null groups then pure [] else largeStatements conn library groups 3
   (libraries, missing) <- coverage conn
-  pure Miss {libraries = maybe libraries pure library, ..}
+  pure Miss {names = concatMap (take 1) groups, libraries = maybe libraries pure library, closest = snd <$> closest, ..}
+
+-- | The number of statements that mention all names of a query, and the three
+-- best of them with their keys.
+data Mentions = Mentions Int [((Bool, Int, Int), LibraryItem)]
+
+instance Semigroup Mentions where
+  Mentions m xs <> Mentions n ys = Mentions (m + n) (take 3 (sortOn fst (xs <> ys)))
+
+instance Monoid Mentions where
+  mempty = Mentions 0 []
+
+mentionsOf :: Query -> [LibraryItem] -> Mentions
+mentionsOf query items
+  | null groups = mempty
+  | otherwise = Mentions (length new) (take 3 (sortOn fst [(key item, item) | item <- new]))
+  where
+    groups = requiredNames query
+    names = concatMap (take 1) groups
+    new = [item | item <- items, isNothing item.copyOf, mentionsAll item]
+    mentioned item = S.map (coerce . (.name)) (constants item.originalSignature)
+    mentionsAll item = all (any (`S.member` mentioned item)) groups
+    -- `_-_` can also stand for `_∸_`; prefer the names as written
+    otherNames item = length (filter (`S.notMember` mentioned item) names)
+    key item = (inExample item.canonicalName, otherNames item, T.length (T.pack (show (pretty item.originalSignature))))
 
 -- | Examples are listed after other declarations.
 inExample :: QName -> Bool
@@ -150,27 +170,41 @@ inExample q = "Example" `T.isInfixOf` coerce q.moduleName
 -- | The matching declarations, best first. Those from modules of examples, named
 -- @…Example@, come last.
 findItems :: Connection -> Maybe T.Text -> T.Text -> IO (Either PatternError (Query, [(Rank, LibraryItem)]))
-findItems conn library query = do
+findItems conn library query = fmap (\(parsed, matches, _) -> (parsed, matches)) <$> findOrExplain conn library query
+
+-- | 'findItems', and the statements that mention the same names, which are
+-- counted only if nothing matches.
+findOrExplain :: Connection -> Maybe T.Text -> T.Text -> IO (Either PatternError (Query, [(Rank, LibraryItem)], Mentions))
+findOrExplain conn library query = do
   names <- namesWithParts conn (queryWords query)
   definitions <- smallDefinitions conn
   for (parsePatterns definitions [KnownName x path q | (x, path, q) <- names] query) \parsed -> do
-    asWritten <- matching definitions parsed [parsed]
-    -- `m < suc (m / n) * n` also finds `n < d * suc (n / d)`, but only if nothing matches as written
-    matches <- case (asWritten, commutedQueries parsed) of
-      ([], variants@(_ : _)) -> map (first \rank -> rank {commuted = True}) <$> matching definitions parsed variants
-      _ -> pure asWritten
-    pure (parsed, sortOn (\(rank, item) -> (inExample item.canonicalName, rank, item.canonicalName)) matches)
-  where
-   -- the declarations that match one of the variants of a query, which all mention the same names
-   matching definitions parsed variants = do
-    let candidates = concat [[v, unfoldQuery v] | v <- variants]
-        rankOf item = asum [matchQuery definitions v item.originalSignature | v <- candidates]
-        -- the batches are matched concurrently
+    found <- newIORef False
+    let matching variants items = [(rank, item) | item <- items, Just rank <- [asum [matchQuery definitions v item.originalSignature | v <- candidates]]]
+          where
+            candidates = concat [[v, unfoldQuery v] | v <- variants]
+        commuted = commutedQueries parsed
+        -- The batches are matched concurrently. Reading and decoding take most
+        -- of the time, so everything that a search without matches needs is
+        -- computed in the same pass, until some batch contains a match.
         step started items = do
           running <- async do
-            let new = [(rank, item) | item <- items, Just rank <- [rankOf item]]
-            _ <- evaluate (length new)
-            pure new
+            let asWritten = matching [parsed] items
+            unless (null asWritten) $ writeIORef found True
+            _ <- evaluate (length asWritten)
+            skip <- readIORef found
+            if skip
+              then pure (asWritten, [], mempty)
+              else do
+                let exchanged = matching commuted items
+                    mentions@(Mentions n closest) = mentionsOf parsed items
+                _ <- evaluate (length exchanged)
+                _ <- evaluate n
+                _ <- evaluate (length closest)
+                pure ([], exchanged, mentions)
           pure (running : started)
     batches <- foldStatements conn library parsed.names (NE.nub (requiredNames parsed NE.:| [requiredNames (unfoldQuery parsed)])) step []
-    concat <$> traverse wait batches
+    (asWritten, exchanged, mentions) <- mconcat <$> traverse wait batches
+    -- `m < suc (m / n) * n` also finds `n < d * suc (n / d)`, but only if nothing matches as written
+    let matches = if null asWritten then first (\rank -> rank {commuted = True}) <$> exchanged else asWritten
+    pure (parsed, sortOn (\(rank, item) -> (inExample item.canonicalName, rank, item.canonicalName)) matches, mentions)
