@@ -14,6 +14,7 @@ import Control.Exception (evaluate)
 import Data.Aeson ((.=))
 import Data.Aeson qualified as JSON
 import Data.ByteString.Lazy.Char8 qualified as BL
+import Data.Char (isAlphaNum)
 import Data.Int (Int64)
 import Data.List.NonEmpty qualified as NE
 import Data.Set qualified as S
@@ -29,13 +30,22 @@ import System.Timeout qualified as Timeout
 find :: Command -> IO ()
 find Command {..} = do
   n <- displayLimit output {limit = output.limit <|> Just 10}
-  (result, miss) <- withConnect connSetting \conn -> do
+  (result, miss, similar) <- withConnect connSetting \conn -> do
     result <- timeout' $ findItems conn output.library query
     miss <- case result of
       Right (pattern_, []) -> Timeout.timeout 10_000_000 $ explainMiss conn output.library pattern_
       _ -> pure Nothing
-    pure (result, miss)
-  (pattern_, matches) <- either (die . displayException) pure result
+    -- a word of the query may be a part of a longer name
+    let similarTo ws = fmap (fromMaybe "") $ Timeout.timeout 10_000_000 $ similarNames conn ws
+        similarModules ws = fmap (foldMap fst) $ Timeout.timeout 10_000_000 $ similarModulesAndNames conn ws
+    similar <- case (result, miss) of
+      (Left (UnknownNames ws), _) -> similarTo ws
+      (_, Just m) | not (null m.names) -> similarTo (T.filter (/= '_') . snd . T.breakOnEnd "." <$> m.names)
+      -- NAME, NAME: the subject may have its own module
+      _ | ws@(_ : _ : _) <- T.strip <$> T.splitOn "," query, all (T.all isAlphaNum) ws -> similarModules ws
+      _ -> pure ""
+    pure (result, miss, similar)
+  (pattern_, matches) <- either (\e -> die (displayException e <> "\n" <> T.unpack similar)) pure result
   readSource <- sourceReader
   let (shown, rest) = splitAt n (groupCopies snd matches)
       total = length shown + length rest
@@ -66,6 +76,7 @@ find Command {..} = do
             <> (if null others then mempty else indent 2 ("copies:" <+> hsep (punctuate comma (pretty . qualified <$> others))) <> line)
       hPutStrLn stderr $
         show (length shown) <> " of " <> show total <> " matches"
+      when (isNothing miss) $ T.hPutStr stderr similar
       for_ miss \Miss {..} -> do
         unless (null names) $
           T.putStrLn $
@@ -81,11 +92,24 @@ find Command {..} = do
         T.putStrLn $ "Searched: " <> T.intercalate ", " libraries <> "."
         when (missing > 0) $
           T.putStrLn $ T.pack (show missing) <> " modules are not indexed; `aegle status` lists them. Search their sources with `rg`."
+        T.putStr similar
         T.putStrLn "Try the conclusion only (⊢ …), or fewer names. `aegle lookup WORD` finds names that contain a word."
   where
     timeout' m = Timeout.timeout timeout m >>= maybe (die "Timeout. Add a definition to the pattern, or use --library.") pure
     render :: Doc ann -> T.Text
     render = renderStrict . layoutPretty (LayoutOptions Unbounded)
+
+-- | The modules that contain all of the words in their name, and the names that contain one of them.
+similarNames :: Connection -> [T.Text] -> IO T.Text
+similarNames conn ws = uncurry (<>) <$> similarModulesAndNames conn ws
+
+similarModulesAndNames :: Connection -> [T.Text] -> IO (T.Text, T.Text)
+similarModulesAndNames conn ws = do
+  (modules, names) <- if null long then pure ([], []) else namesContaining conn 8 long
+  pure (list "Modules" "" modules, list "Names" (if length long > 1 then "one of " else "") names)
+  where
+    long = filter ((> 2) . T.length) ws
+    list what oneOf xs = if null xs then "" else what <> " that contain " <> oneOf <> T.intercalate ", " long <> ": " <> T.intercalate ", " xs <> "\n"
 
 -- | What to tell about a pattern without matches.
 data Miss = Miss

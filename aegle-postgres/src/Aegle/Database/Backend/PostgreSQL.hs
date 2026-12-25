@@ -27,6 +27,7 @@ module Aegle.Database.Backend.PostgreSQL
     moduleImporters,
     statementUsers,
     namesWithParts,
+    namesContaining,
     moduleExports,
     foldStatements,
     smallDefinitions,
@@ -1052,6 +1053,28 @@ namesWithParts conn parts =
         <*> (modulePart <$> Decoders.column (Decoders.nonNullable Decoders.text))
         <*> Decoders.column nonNullQNameDec
     modulePart = T.dropEnd 1 . fst . T.breakOnEnd "."
+
+-- | The modules whose name contains all of the words, and the names that contain
+-- one of them, shortest first and at most @limit@ of each. Case is ignored.
+namesContaining :: Connection -> Int64 -> [T.Text] -> IO ([T.Text], [T.Text])
+namesContaining conn limit wanted =
+  orThrow $ flip run conn $ (,) <$> statement params modules <*> statement params declared
+  where
+    params = (V.fromList (T.toLower <$> wanted), limit)
+    modules =
+      V.toList
+        <$> [vectorStatement|
+          SELECT name :: text FROM (SELECT DISTINCT split_part(source_module, ';', 2) AS name FROM indexed_modules) AS m
+          WHERE (SELECT bool_and(position(w IN lower(name)) > 0) FROM unnest($1 :: text[]) AS w)
+          ORDER BY length(name), name LIMIT ($2 :: int8)
+        |]
+    declared =
+      V.toList
+        <$> [vectorStatement|
+          SELECT name :: text FROM (SELECT DISTINCT export_as_unqual AS name FROM exports) AS e
+          WHERE (SELECT bool_or(position(w IN lower(name)) > 0) FROM unnest($1 :: text[]) AS w)
+          ORDER BY length(name), name LIMIT ($2 :: int8)
+        |]
 
 -- | The names that a module exports.
 moduleExports :: Connection -> T.Text -> IO [T.Text]

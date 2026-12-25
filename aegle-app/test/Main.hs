@@ -322,6 +322,8 @@ resumeTests url =
         unfolded @?= ["idEndo"]
         unknown <- findItems conn Nothing "Unitt"
         assertBool "unknown name" (isLeft unknown)
+        (modules, names) <- namesContaining conn 5 ["UNI"]
+        (modules, "unit" `elem` names) @?= (["Agda.Builtin.Unit"], True)
   ]
 
 data Interrupted = Interrupted
