@@ -26,6 +26,8 @@ for n, line in enumerate(text.split("\n"), 1):
     m = re.match(r"\s*(?:(?:module|record|data|instance|abstract|private|field)\s+)*([^\s(){};]+)(?=[^=]*\s:\s|\s+:$)", line)
     if m and not re.match(r"\s*(--|open\b|import\b|\{-)", line):
         starts.append(at); names.append(f"{m[1]} (line {n})")
+    elif (m := re.match(r"\s*([^\s(){};]+)\s+=\s", line)) and not names[-1].startswith(m[1] + " "):      # x = …, without a signature
+        starts.append(at); names.append(f"{m[1]} (line {n})")
     at += len(line) + 1
 
 q = json.dumps(str(file), ensure_ascii=False)
