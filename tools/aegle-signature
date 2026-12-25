@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Full types of declarations as Agda sees them from outside: module parameters and implicit arguments included.
+
+  aegle-local signature [--full] NAME…        NAME as in `lookup`: det-transpose or Matrix.Determinant.Transpose.det-transpose
+
+Use it to see which arguments to give, and in which order. The library of the working directory is preferred.
+Names are printed without their modules; --full prints the modules and every implicit argument of an application.
+Only checked interfaces are read; if one is missing or out of date, the tool says so and checks nothing.
+Settings: MEM (heap, default 3G), AGDA, LIMIT (seconds, default 60).
+"""
+import json, os, re, select, subprocess, sys, tempfile, textwrap, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+RESEARCH = HERE.parent.parent
+AGDA = os.environ.get("AGDA", str(Path.home() / ".local/opt/agda/current/bin/agda"))
+LIMIT = float(os.environ.get("LIMIT", 60))
+FULL = "--full" in sys.argv
+MOST = 4                                                        # declarations for one name
+
+
+def shown(t):
+    if not FULL:                                                # names without modules, on lines of at most 110 characters
+        t = re.sub(r"(?<![^\s(){}])\.?(?:[^\s(){}.;@\"]+\.)+(?=[^\s(){}.])", "", re.sub(r"\s+", " ", t))
+        t = textwrap.fill(t, 110, break_long_words=False, break_on_hyphens=False)
+    return t.replace("\n", "\n    ")
+
+
+def field(lib, name):
+    m = re.search(rf"^{name}:(.*(?:\n[ \t]+.*)*)", lib.read_text(), re.M)
+    return m[1].split() if m else []
+
+
+def library(name):
+    """The .agda-lib of a library: around the working directory, then develop of ATG, then a checkout of that name."""
+    near = [l for d in [Path.cwd(), *Path.cwd().parents] for l in d.glob("*.agda-lib")]
+    known = [Path(l.strip()) for l in (Path.home() / ".agda/libraries").read_text().splitlines() if l.strip().endswith(".agda-lib")]
+    far = [l for d in ("atg-sq-integrate", name) for l in (RESEARCH / d).glob("*.agda-lib")]
+    return next((l for l in near + far + known if l.exists() and re.sub(r"-\d[\d.]*$", "", (field(l, "name") or [""])[0]) == re.sub(r"-\d[\d.]*$", "", name)), None)
+
+
+def found(name):
+    """(qualified name, library, module) for each declaration that `lookup` finds."""
+    out = subprocess.run([HERE / "aegle-local", "lookup", name], capture_output=True, text=True).stdout.splitlines()
+    return [(a, *m.groups()) for a, b in zip(out, out[1:]) if not a.startswith(" ") and (m := re.match(r"  (\S+) ([^\s#]+)#\d+$", b))]
+
+
+def ask(lib, wanted):
+    """Print the types of the (name, module) pairs, all from one library."""
+    with tempfile.TemporaryDirectory(prefix="aegle-signature-") as d:
+        include = " ".join(str((lib.parent / i).resolve()) for i in field(lib, "include") or ["."])
+        Path(d, "signature.agda-lib").write_text(f"name: aegle-signature\ninclude: . {include}\ndepend: {' '.join(field(lib, 'depend'))}\n"
+                                                 + (f"flags: {' '.join(field(lib, 'flags'))}\n" if field(lib, "flags") else ""))
+        f = Path(d, "AegleSignature.agda")
+        f.write_text("module AegleSignature where\n" + "".join(f"import {m}\n" for m in sorted({m for _, m in wanted})))
+        q = json.dumps(str(f))
+        cmds = [f"Cmd_load {q} []"] + ["ToggleImplicitArgs"] * FULL + [f"Cmd_infer_toplevel Simplified {json.dumps(n, ensure_ascii=False)}" for n, _ in wanted]
+        p = subprocess.Popen([AGDA, "--interaction-json", "+RTS", f"-M{os.environ.get('MEM', '3G')}", "-A64M", "-RTS"], cwd=d,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        p.stdin.write("".join(f"IOTCM {q} None Direct ({c})\n" for c in cmds).encode()); p.stdin.close()
+        end, buf, left = time.time() + LIMIT, b"", list(wanted)
+        try:
+            while left:
+                if not select.select([p.stdout], [], [], max(0, end - time.time()))[0]:
+                    return f"no answer after {LIMIT:g} s"
+                chunk = os.read(p.stdout.fileno(), 1 << 16)
+                if not chunk:
+                    return f"Agda ended (exit {p.wait()}; 251 means that the heap limit was reached)"
+                *lines, buf = (buf + chunk).split(b"\n")
+                for l in lines:
+                    if b"{" not in l or b"HighlightingInfo" in l: continue
+                    r = json.loads(l[l.index(b"{"):])
+                    if r.get("kind") == "RunningInfo" and (m := re.search(r"Checking (\S+)", r["message"])) and m[1] != "AegleSignature":
+                        return f"{m[1]} has no current interface in {lib.parent}. Check it first: scripts/agda-check.sh"
+                    info = r.get("info", {})
+                    if info.get("kind") == "InferredType":
+                        print(f"{left.pop(0)[0]}\n  : " + shown(info["expr"]))
+                    elif info.get("kind") == "Error":
+                        e = info.get("error", {}).get("message", str(info))
+                        if len(left) == len(wanted) and "AegleSignature.agda" in e:
+                            gone = re.search(r"Failed to find source of module (\S+)", e)
+                            return f"{gone[1]} is in the index but no longer in {lib.parent} or its dependencies" if gone else e
+                        n = left.pop(0)[0]
+                        print(f"{n}\n  " + ("cannot be named from outside its module (private, or re-exported under this name)" if "[NotInScope]" in e else e))
+        finally:
+            p.kill(); p.wait()
+
+
+names = [a for a in sys.argv[1:] if a != "--full"]
+if not names or names[0] in ("-h", "--help"): sys.exit(__doc__)
+bad, groups = False, {}
+for n in names:
+    hits = found(n)
+    if not hits: print(f"{n}: not found in the index; try `find` or `outline`", file=sys.stderr); bad = True
+    for q, l, m in hits[:MOST]:
+        if (lib := library(l)) is None: print(f"{q}: no checkout of {l} found", file=sys.stderr); bad = True
+        else: groups.setdefault(lib, []).append((q, m))
+    if len(hits) > MOST: print(f"{n}: {len(hits) - MOST} more declarations; give the full name", file=sys.stderr)
+for lib, wanted in groups.items():
+    if problem := ask(lib, wanted): print(f"aegle signature: {problem}", file=sys.stderr); bad = True
+sys.exit(bad)
