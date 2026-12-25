@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""lean-keep-removed REPO COMMIT: index the Lean files that COMMIT has and HEAD does not, as repository REPO@COMMIT.
+Upstream can delete useful files. Open one with: git -C ~/agda_research/REPO show COMMIT:PATH"""
+import importlib.machinery, importlib.util, multiprocessing, shutil, subprocess, sys, tempfile
+from pathlib import Path
+loader = importlib.machinery.SourceFileLoader("lean", str(Path(__file__).with_name("lean-statements")))
+sys.dont_write_bytecode = True
+lean = importlib.util.module_from_spec(importlib.util.spec_from_loader("lean", loader)); sys.modules["lean"] = lean; loader.exec_module(lean)
+
+
+def main(repo, commit):
+    root, label = lean.HOME / repo, f"{repo}@{commit}"
+    git = lambda *a: subprocess.run(["git", "-C", root, *a], capture_output=True, text=True, check=True).stdout
+    hashes = {l.split("\t", 1)[1]: l.split()[2] for l in git("ls-tree", "-r", commit).splitlines()}
+    old = set(lean.psql(f"select path from lean.files where repo = '{label}'").splitlines())
+    todo = [p for p in git("diff", "--name-only", "--no-renames", "--diff-filter=D", commit, "HEAD", "--", "*.lean").splitlines() if p not in old]
+    e, total = lean.escape, 0
+    with multiprocessing.get_context("fork").Pool(3) as pool:
+        for i in range(0, len(todo), 1000):                          # one transaction for each 1000 files, so it can be resumed
+            some, tmp = todo[i:i + 1000], tempfile.mkdtemp()
+            tar = subprocess.Popen(["git", "-C", root, "archive", commit, "--", *some], stdout=subprocess.PIPE)
+            subprocess.run(["tar", "-x", "-C", tmp], stdin=tar.stdout, check=True)
+            if tar.wait(): raise SystemExit("git archive failed")
+            first, files, rows = int(lean.psql("select coalesce(max(id), 0) + 1 from lean.files")), [], []
+            for k, (_, p, h, found) in enumerate(pool.imap_unordered(lean.read, [(label, f"{tmp}/{p}", hashes[p]) for p in some], 32)):
+                p = p[len(tmp) + 1:]
+                files.append("\t".join(map(e, (first + k, label, p, h, lean.path_words(p)))) + "\n")
+                rows += ["\t".join(map(e, (first + k, *x))) + "\n" for x in found]
+            lean.script("begin;\ncopy lean.files (id, repo, path, hash, words) from stdin;\n" + "".join(files) + "\\.\n"
+                        "copy lean.statements (file, line, kind, name, statement, assumed, digest, words) from stdin;\n" + "".join(rows) + "\\.\ncommit;\n")
+            shutil.rmtree(tmp); total += len(rows)
+            print(f"{i + len(some)} of {len(todo)} files, {total} statements", flush=True)
+    lean.add([])                                                     # word frequencies
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3: raise SystemExit(__doc__)
+    main(*sys.argv[1:])
