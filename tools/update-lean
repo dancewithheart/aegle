@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# update-lean [REPO…]: pull and index the Lean repositories (default: all in the index)
+cd ~/agda_research || exit 1
+db="postgresql:///aegle_all?host=/var/run/postgresql"
+(($#)) || set -- $(psql "$db" -Atc "select distinct repo from lean.files order by 1")
+for r in "$@"; do
+  echo "== $r"
+  git -C "$r" pull --ff-only --quiet || echo "NOT PULLED: $r"
+done
+aegle/tools/lean-statements add "$@"
