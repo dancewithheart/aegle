@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# aegle-reindex FILE…: translate indexed files of one library again, although
+# they have not changed, for example after a fix of the indexer. `aegle add` skips such files.
+set -euo pipefail
+here=$(dirname "$(readlink -f "$0")"); source "${AEGLE_ACTIVE:-$here/../generated/active}"
+[[ $# -gt 0 ]] || { echo "usage: aegle-reindex FILE…" >&2; exit 2; }
+root=$(dirname "$(realpath "$1")"); while ! compgen -G "$root/*.agda-lib" > /dev/null; do [[ $root != / ]]; root=$(dirname "$root"); done
+lib=$(sed -n 's/^name: *//p' "$root"/*.agda-lib)
+for f in "$@"; do m=$(realpath "$f"); m=${m#"$root"/src/}; m=${m%.agda}; printf '%s;%s\n' "$lib" "${m//\//.}"; done |
+  psql -qX -v ON_ERROR_STOP=1 -d "$DATABASE_URL" -c 'create temp table t (m text)' -c '\copy t from stdin' \
+    -c "with d as (delete from module_metadata where source_module in (table t)) update indexed_modules set fingerprint = '' where source_module in (table t)"
+cd "$root" && exec "$here/aegle-local" add "$@"
