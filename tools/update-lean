@@ -5,6 +5,7 @@ db="postgresql:///aegle_all?host=/var/run/postgresql"
 (($#)) || set -- $(psql "$db" -Atc "select distinct repo from lean.files order by 1")
 for r in "$@"; do
   echo "== $r"
+  git -C "$r" symbolic-ref -q HEAD >/dev/null || { echo "kept at a fixed commit"; continue; }
   git -C "$r" pull --ff-only --quiet || echo "NOT PULLED: $r"
 done
 aegle/tools/lean-statements add "$@"

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# lean-watch: append to ~/agda_research/LEAN-NEWS.md the Lean statements that newly match a goal of LEAN-WANTED.txt
+# (lines "goal: word word …"; all words must match). For a new goal, only the number of present matches is reported.
+cd ~/agda_research || exit 1
+seen=aegle/generated/lean-watch.seen; touch "$seen"
+while IFS=: read -r goal words; do
+  [[ -z $words || $goal == \#* ]] && continue
+  psql "postgresql:///aegle_all?host=/var/run/postgresql" -v ON_ERROR_STOP=1 -At -F $'\t' -v w="${words,,}" -v g="$goal:${words,,}" <<<"
+    select distinct on (s.name) :'g', s.name, f.repo || '/' || f.path || ':' || s.line || case when s.assumed then ' ASSUMED' else '' end
+    from lean.statements s join lean.files f on f.id = s.file
+    where s.words @> string_to_array(btrim(:'w'), ' ') order by s.name" |
+  awk -F'\t' -v seen="$seen" -v goal="$goal" -v day="$(date +%F)" '
+    BEGIN { while ((getline l < seen) > 0) { old[l]; split(l, a, "\t"); known[a[1]] } }
+    { k = $1 "\t" $2; if (k in old) next; print k >> seen; n++; first = !($1 in known)
+      if (!first && n <= 10) print "- " day " **" goal "**: `" $2 "` " $3 }
+    END { if (first) print "- " day " **" goal "**: new goal, " n " matches now"; else if (n > 10) print "- " day " **" goal "**: and " n - 10 " more" }'
+done < LEAN-WANTED.txt >> LEAN-NEWS.md
