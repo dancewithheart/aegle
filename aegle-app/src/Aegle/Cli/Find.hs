@@ -57,7 +57,7 @@ find Command {..} = do
         JSON.object $
           [ "readAs" .= readAs,
             "results"
-              .= [ JSON.object (itemJSON item others <> sourceJSON source <> ["reversed" .= True | rank.reversed])
+              .= [ JSON.object (itemJSON item others <> sourceJSON source <> ["reversed" .= True | rank.reversed] <> ["operandsExchanged" .= True | rank.commuted])
                  | (((rank, item), others), source) <- zip shown sources
                  ],
             "total" .= total,
@@ -70,6 +70,7 @@ find Command {..} = do
         putStr . T.unpack . render $
           pretty (qualified item.canonicalName)
             <> (if rank.reversed then "  (sides exchanged)" else mempty)
+            <> (if rank.commuted then "  (operands exchanged)" else mempty)
             <> line
             <> location item
             <> maybe (indent 2 (pretty (Unqualified item.originalSignature)) <> line) sourceDoc source
@@ -153,16 +154,23 @@ findItems conn library query = do
   names <- namesWithParts conn (queryWords query)
   definitions <- smallDefinitions conn
   for (parsePatterns definitions [KnownName x path q | (x, path, q) <- names] query) \parsed -> do
-    let unfolded = unfoldQuery parsed
-        rankOf item = matchQuery definitions parsed item.originalSignature <|> matchQuery definitions unfolded item.originalSignature
+    asWritten <- matching definitions parsed [parsed]
+    -- `m < suc (m / n) * n` also finds `n < d * suc (n / d)`, but only if nothing matches as written
+    matches <- case (asWritten, commutedQueries parsed) of
+      ([], variants@(_ : _)) -> map (first \rank -> rank {commuted = True}) <$> matching definitions parsed variants
+      _ -> pure asWritten
+    pure (parsed, sortOn (\(rank, item) -> (inExample item.canonicalName, rank, item.canonicalName)) matches)
+  where
+   -- the declarations that match one of the variants of a query, which all mention the same names
+   matching definitions parsed variants = do
+    let candidates = concat [[v, unfoldQuery v] | v <- variants]
+        rankOf item = asum [matchQuery definitions v item.originalSignature | v <- candidates]
         -- the batches are matched concurrently
         step started items = do
-          matching <- async do
+          running <- async do
             let new = [(rank, item) | item <- items, Just rank <- [rankOf item]]
             _ <- evaluate (length new)
             pure new
-          pure (matching : started)
-    batches <- foldStatements conn library parsed.names (NE.nub (requiredNames parsed NE.:| [requiredNames unfolded])) step []
-    matches <- concat <$> traverse wait batches
-    pure (parsed, sortOn (\(rank, item) -> (inExample item.canonicalName, rank, item.canonicalName)) matches)
-
+          pure (running : started)
+    batches <- foldStatements conn library parsed.names (NE.nub (requiredNames parsed NE.:| [requiredNames (unfoldQuery parsed)])) step []
+    concat <$> traverse wait batches

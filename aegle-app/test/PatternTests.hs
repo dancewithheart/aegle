@@ -70,6 +70,16 @@ patternTests =
       let unit = nat "x" (eq (Var 0) (plus (con "zero") (Var 0)))
       (.reversed) <$> rank "0 + x ≡ x" unit @?= Just True
       (.reversed) <$> rank "x ≡ 0 + x" unit @?= Just False
+  , testCase "the operands of sums and products may be exchanged" $ do
+      let variants query = map (renderStrict . layoutPretty (LayoutOptions Unbounded) . pretty) . commutedQueries <$> parsePatterns definitions names query
+      variants "x + y ≡ x" @?= Right ["(y + x) ≡ x"]
+      variants "x + x ≡ x" @?= Right []
+      variants "x ≤ y" @?= Right []
+      variants "x * (y + 1) ≤ x" @?= Right ["(x * (1 + y)) ≤ x", "((y + 1) * x) ≤ x", "((1 + y) * x) ≤ x"]
+  , testCase "a division may end with an instance argument" $ do
+      let statement = nat "m" (nat "n" (Pi "_" (con "NonZero" `App` Var 0) (le (con "_/_" `App` Var 2 `App` Var 1 `App` Var 0) (Var 2))))
+      "m / n ≤ m" `matches` statement
+      "m / n ≤ n" `misses` statement
   , testCase "negated relations match their definitions" $ do
       let statement = nat "x" (nat "y" (con "_≱_" `App` Var 1 `App` Var 0))
       "¬ y ≤ x" `matches` statement
@@ -112,7 +122,7 @@ patternTests =
     matches query statement = assertBool (T.unpack query) (isJust (rank query statement))
     misses query statement = assertBool (T.unpack query) (isNothing (rank query statement))
 
-    constants' = ["_≡_", "_≤_", "_<_", "_≱_", "_+_", "_*_", "_∣_", "∣_∣", "_C_", "_⊎_", "¬_", "⊥", "+", "suc", "zero", "map", "Commutative", "∃"] :: [T.Text]
+    constants' = ["_≡_", "_≤_", "_<_", "_≱_", "_+_", "_*_", "_/_", "_∣_", "∣_∣", "_C_", "_⊎_", "¬_", "⊥", "+", "suc", "zero", "map", "Commutative", "∃"] :: [T.Text]
     names = KnownName "ℕ" "Demo" (q "Nat") : [KnownName x "Demo" (q x) | x <- constants']
     q x = QName "demo" "Demo" (Name x)
     con = Opaque . q

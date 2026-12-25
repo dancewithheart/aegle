@@ -23,6 +23,7 @@ module Aegle.Search.Pattern
     parsePatterns,
     requiredNames,
     unfoldQuery,
+    commutedQueries,
     matchQuery,
 
     -- * For "Aegle.Search.Apply"
@@ -636,6 +637,31 @@ unfoldQuery q = q {patterns = part <$> q.patterns}
     negation a = PPi "_" a (PConst q.bottom)
     relation op a b = PApp (PConst (named op)) [go a, go b]
 
+-- | The query with the operands of some sums, products, maxima and minima
+-- exchanged, fewest exchanges first. At most five operations are considered,
+-- so there are at most 31 variants. The operation need not be commutative: a
+-- match is a statement to look at, as with exchanged sides of an equation.
+commutedQueries :: Query -> [Query]
+commutedQueries q =
+  nubOrdOn (map partPattern . (.patterns)) $
+    drop 1 [q {patterns = ps} | (_, ps) <- L.sortOn fst (go q.patterns)]
+  where
+    go ps = [(n, ps') | (ps', (n, _)) <- runStateT (traverse part ps) (0 :: Int, 5 :: Int)]
+    part = \case Whole p -> Whole <$> variants p; Anywhere p -> Anywhere <$> variants p
+    variants = \case
+      PApp (PConst c) [a, b] | snd (splitQualifier c.written) `elem` commutative -> do
+        (n, budget) <- get
+        exchange <- if budget > 0 && a /= b then lift [False, True] else pure False
+        put (if exchange then n + 1 else n, budget - 1)
+        a' <- variants a
+        b' <- variants b
+        pure $ PApp (PConst c) (if exchange then [b', a'] else [a', b'])
+      PApp f args -> PApp <$> variants f <*> traverse variants args
+      PPi x a b -> PPi x <$> variants a <*> variants b
+      PLam x b -> PLam x <$> variants b
+      p -> pure p
+    commutative = ["_+_", "_*_", "_⊔_", "_⊓_"]
+
 isNot :: Constant -> Bool
 isNot c = snd (splitQualifier c.written) == "¬_"
 
@@ -650,6 +676,8 @@ data Rank = Rank
     coincident :: Int,
     -- | The sides of an equation were exchanged.
     reversed :: Bool,
+    -- | The operands of a commutative operation were exchanged.
+    commuted :: Bool,
     -- | Variables whose type could not be compared with the pattern.
     unchecked :: Int,
     -- | Hypotheses that the pattern does not mention.
@@ -705,6 +733,7 @@ matchQuery defs q statement = combine <$> traverse (listToMaybe . part) q.patter
       Rank
         { place = foldl' max 0 [r.place | r <- rs],
           reversed = or [r.reversed | r <- rs],
+          commuted = or [r.commuted | r <- rs],
           coincident = sum [r.coincident | r <- rs],
           unchecked = sum [r.unchecked | r <- rs],
           extraHypotheses = foldl' max 0 [r.extraHypotheses | r <- rs],
@@ -721,7 +750,7 @@ matchQuery defs q statement = combine <$> traverse (listToMaybe . part) q.patter
         (reversed, p) <- (False, p) : [(True, p') | place == 0, Just p' <- [flipEquation p]]
         (d, t) <- candidates
         subst <- match defs' d p t M.empty
-        pure Rank {coincident = coincidences subst, unchecked = 0, extraHypotheses = 0, size = 0, ..}
+        pure Rank {coincident = coincidences subst, commuted = False, unchecked = 0, extraHypotheses = 0, size = 0, ..}
 
 -- | Match a pattern against a whole statement: the conclusions must match, and
 -- each premise of the pattern must match a different hypothesis, in any order.
@@ -735,7 +764,7 @@ matchWhole defs p View {..} = do
   (subst, used) <- foldM premise (subst, S.empty) premises
   (subst, used, unchecked) <- foldM binder (subst, used, 0) binders
   let extraHypotheses = length [() | (i, a) <- hypotheses, not (isU a), i `S.notMember` used, i `S.notMember` mentioned]
-  pure Rank {place = 0, coincident = coincidences subst, size = 0, ..}
+  pure Rank {place = 0, coincident = coincidences subst, commuted = False, size = 0, ..}
   where
     depth = length hypotheses
 
@@ -835,7 +864,7 @@ match defs d p t subst = case p of
     | t' <- quote' t, any (\body -> quote' (eval [] body) == t') (mapMaybe (`M.lookup` defs) (S.toList c.denotes)) -> [subst]
   PApp (PConst c) args
     | Just args' <- constantArgs c ->
-        if T.any (== '_') c.written then suffix args args' subst else align (reverse args) (reverse args') subst
+        if T.any (== '_') c.written then operands c args args' subst else align (reverse args) (reverse args') subst
     | s@(_ : _) <- special c args -> s
     | s@(_ : _) <- unfolded -> s
     | (VNe (HOpaque q) SNil, _) <- splitArgs t -> do
@@ -865,6 +894,13 @@ match defs d p t subst = case p of
     under x b t' s
       | x == "_" = match defs (d + 1) b t' s
       | otherwise = M.alter (const (M.lookup x s)) x <$> match defs (d + 1) b t' (M.insert x (var d) s)
+
+    -- `m / n` and `m % n` end with an instance argument, a proof that n is not zero.
+    operands c ps ts s
+      | T.any (`elem` ("/%÷" :: String)) c.written || snd (splitQualifier c.written) `elem` ["_div_", "_mod_", "_divMod_"],
+        length ts > length ps =
+          suffix ps (L.init ts) s <> suffix ps ts s
+      | otherwise = suffix ps ts s
 
     -- The arguments that an operator does not show come first.
     suffix ps ts s
