@@ -117,7 +117,8 @@ def add(repos):
         gone = [p for p in old if now.get(p) != old[p]]
         new = [(repo, str(root / p), h) for p, h in now.items() if old.get(p) != h and (root / p).is_file()]
         if gone:
-            psql("create temp table gone (path text); copy gone from stdin; " f"delete from lean.files f using gone g where f.repo = '{repo}' and f.path = g.path", "\n".join(map(escape, gone)) + "\n")
+            script("begin;\ncreate temp table gone (path text);\ncopy gone from stdin;\n" + "".join(escape(p) + "\n" for p in gone)
+                   + f"\\.\ndelete from lean.files f using gone g where f.repo = '{repo}' and f.path = g.path;\ncommit;\n")
         n, first = 0, int(psql("select coalesce(max(id), 0) + 1 from lean.files"))
         with multiprocessing.Pool(int(os.environ.get("JOBS", 3))) as pool:
             files, rows = io.StringIO(), io.StringIO()
