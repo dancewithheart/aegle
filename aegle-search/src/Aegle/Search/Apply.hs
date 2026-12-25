@@ -101,7 +101,9 @@ fit defs flexible d p v found = case splitArgs v of
     Nothing -> [M.insert i p found]
   (VNe (HOpaque q) SNil, args) -> case p of
     PConst c | c `covers` q -> [found]
-    PApp (PConst c) ps | c `covers` q, length args >= length ps -> arguments ps args
+    PApp (PConst c) ps
+      | c `covers` q, length args > length ps, isDivision c -> arguments ps (init args) <> arguments ps args
+      | c `covers` q, length args >= length ps -> arguments ps args
     PNat n | Just () <- numeral n v -> [found]
     _ -> unfolded
   _ -> unfolded
@@ -118,7 +120,12 @@ readBack found flexible d v = case splitArgs v of
   (VNe (HOpaque q) SNil, args) ->
     let x = coerce q.name
         holes = T.count "_" x
-     in applied (PConst (Constant x (S.singleton q) M.empty)) (map go (if holes > 0 && length args > holes then drop (length args - holes) args else args))
+        c = Constant x (S.singleton q) M.empty
+        shown
+          | holes == 0 || length args <= holes = args
+          | isDivision c, length args == holes + 1 = init args
+          | otherwise = drop (length args - holes) args
+     in applied (PConst c) (map go shown)
   _ -> case v of
     VU -> PSet
     VPi _ a b -> PPi "_" (go a) (readBack found flexible (d + 1) (b (var d)))

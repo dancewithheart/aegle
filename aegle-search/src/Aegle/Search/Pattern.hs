@@ -36,6 +36,7 @@ module Aegle.Search.Pattern
     splitArgs,
     subterms,
     flipEquation,
+    isDivision,
   )
 where
 
@@ -662,6 +663,13 @@ commutedQueries q =
       p -> pure p
     commutative = ["_+_", "_*_", "_⊔_", "_⊓_"]
 
+-- | @m / n@ and @m % n@ may end with an instance argument, a proof that n is
+-- not zero, which the pattern does not show.
+isDivision :: Constant -> Bool
+isDivision c = T.any (`elem` ("/%÷" :: String)) op || op `elem` ["_div_", "_mod_", "_divMod_"]
+  where
+    op = snd (splitQualifier c.written)
+
 isNot :: Constant -> Bool
 isNot c = snd (splitQualifier c.written) == "¬_"
 
@@ -895,11 +903,8 @@ match defs d p t subst = case p of
       | x == "_" = match defs (d + 1) b t' s
       | otherwise = M.alter (const (M.lookup x s)) x <$> match defs (d + 1) b t' (M.insert x (var d) s)
 
-    -- `m / n` and `m % n` end with an instance argument, a proof that n is not zero.
     operands c ps ts s
-      | T.any (`elem` ("/%÷" :: String)) c.written || snd (splitQualifier c.written) `elem` ["_div_", "_mod_", "_divMod_"],
-        length ts > length ps =
-          suffix ps (L.init ts) s <> suffix ps ts s
+      | isDivision c, length ts > length ps = suffix ps (L.init ts) s <> suffix ps ts s
       | otherwise = suffix ps ts s
 
     -- The arguments that an operator does not show come first.
