@@ -52,7 +52,7 @@ apply Command {..} = do
         mentions item = null about || all (any (`S.member` S.map (coerce . (.name)) (constants item.originalSignature))) abouts
         step acc items = pure $! foldl' (flip (:)) acc [(key item a, item, a) | item <- items, not ("Example" `T.isInfixOf` qualified item.canonicalName), mentions item, Just a <- [applications definitions goal' assumptions' item.originalSignature]]
     alternatives <- maybe (die "The goal needs a relation or a function at its head") pure (NE.nonEmpty groups)
-    Timeout.timeout 60_000_000 (foldStatements conn output.library [] alternatives step [])
+    Timeout.timeout 60_000_000 (foldStatements conn output.library Nothing [] alternatives step [])
       >>= maybe (die "Timeout. Use --about NAME or --library.") (pure . withoutOlderCopies . nubOrdOn (\(_, item, a) -> (fromMaybe item.canonicalName item.copyOf, a.conclusion, a.missing)) . sortOn (\(k, _, _) -> k))
   let (shown, rest) = splitAt n found
   if output.json

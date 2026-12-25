@@ -167,7 +167,7 @@ compareModules target statements =
 analogues :: Command -> IO ()
 analogues Command {..} = do
   n <- displayLimit output {limit = output.limit <|> Just 10}
-  (numbers, statements) <- withConnect connSetting \conn -> foldStatements conn Nothing [] (NE.singleton []) collect (M.empty, [])
+  (numbers, statements) <- withConnect connSetting \conn -> foldStatements conn Nothing Nothing [] (NE.singleton []) collect (M.empty, [])
   let names = M.fromList [(i, x) | (x, i) <- M.toList numbers]
       libraries = M.fromListWith (\_ old -> old) [(m, l) | (l, m) <- map fst statements]
       known = M.keys libraries

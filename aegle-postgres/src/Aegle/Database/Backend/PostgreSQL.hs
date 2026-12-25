@@ -1105,13 +1105,15 @@ foldStatements ::
   Connection ->
   -- | defining library
   Maybe T.Text ->
+  -- | defining module, which may be inside the module of a file
+  Maybe T.Text ->
   -- | substrings of the name
   [T.Text] ->
   NE.NonEmpty [[T.Text]] ->
   (a -> [LibraryItem] -> IO a) ->
   a ->
   IO a
-foldStatements conn library substrings alternatives step start = do
+foldStatements conn library inModule substrings alternatives step start = do
   -- One scan, without an order, finds the numbers of the rows: PostgreSQL
   -- can divide it between processes. The rows are then read in batches.
   found <- orThrow $ flip run conn $ statement () $ dynamicallyParameterized matching rowIds False
@@ -1144,6 +1146,7 @@ foldStatements conn library substrings alternatives step start = do
       "SELECT i.id::int8 FROM library_items i WHERE "
         <> small "i.original_signature"
         <> foldMap (\lib -> " AND split_part(i.canonical_name, ';', 1) = " <> Snippet.param lib) library
+        <> foldMap (\m -> " AND (i.module_name = " <> Snippet.param m <> " OR split_part(i.source_module, ';', 2) = " <> Snippet.param m <> ")") inModule
         <> foldMap (\x -> " AND position(" <> Snippet.param x <> " IN substring(i.canonical_name FROM '[^.]*$')) > 0") substrings
         <> " AND "
         <> parS (orS (mentions <$> alternatives))

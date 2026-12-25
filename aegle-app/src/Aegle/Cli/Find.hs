@@ -134,7 +134,7 @@ explainMiss conn library query found = do
   Mentions mentions closest <-
     if null query.names || null groups
       then pure found
-      else foldStatements conn library [] (NE.singleton groups) (\acc items -> evaluate (acc <> mentionsOf query items)) mempty
+      else foldStatements conn library Nothing [] (NE.singleton groups) (\acc items -> evaluate (acc <> mentionsOf query items)) mempty
   large <- if null groups then pure [] else largeStatements conn library groups 3
   (libraries, missing) <- coverage conn
   pure Miss {names = concatMap (take 1) groups, libraries = maybe libraries pure library, closest = snd <$> closest, ..}
@@ -203,7 +203,7 @@ findOrExplain conn library query = do
                 _ <- evaluate (length closest)
                 pure ([], exchanged, mentions)
           pure (running : started)
-    batches <- foldStatements conn library parsed.names (NE.nub (requiredNames parsed NE.:| [requiredNames (unfoldQuery parsed)])) step []
+    batches <- foldStatements conn library Nothing parsed.names (NE.nub (requiredNames parsed NE.:| [requiredNames (unfoldQuery parsed)])) step []
     (asWritten, exchanged, mentions) <- mconcat <$> traverse wait batches
     -- `m < suc (m / n) * n` also finds `n < d * suc (n / d)`, but only if nothing matches as written
     let matches = if null asWritten then first (\rank -> rank {commuted = True}) <$> exchanged else asWritten
