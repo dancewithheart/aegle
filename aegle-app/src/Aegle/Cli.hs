@@ -13,6 +13,7 @@ import Aegle.Cli.Interactive qualified as Interactive
 import Aegle.Cli.Outline qualified as Outline
 import Aegle.Cli.Search qualified as Search
 import Aegle.Cli.Serve qualified as Serve
+import Aegle.Cli.Shapes qualified as Shapes
 import Aegle.Prelude hiding (reader)
 import Data.Text qualified as T
 import Hasql.Connection.Setting
@@ -36,6 +37,7 @@ data Command
   | Import Import.Command
   | Outline Outline.Command
   | Analogues Analogues.Command
+  | Shapes Shapes.Command
   | Apply Apply.Command
   | Deps Search.Lookup
   | Uses Search.Lookup
@@ -57,6 +59,7 @@ instance HasParser Command where
         importCommand,
         outline,
         analogues,
+        shapesCommand,
         apply,
         command "deps" "List the constants that the statement of a declaration mentions" (Deps <$> nameQuery),
         command "uses" "List the declarations whose statement mentions a constant" (Uses <$> nameQuery),
@@ -131,6 +134,13 @@ instance HasParser Command where
         target <- optional $ argSetting "MODULE" "For example: Algebra.RationalUltrametric; without it, the best pairs of all modules" str
         output <- outputSettings
         pure $ Analogues Analogues.Command {..}
+
+      shapesCommand = command "shapes" "Recognise the laws of an operation: homomorphism, unit, map composition, exchange of sums; without a MODULE, operations that have the laws of a fold" do
+        connSetting <- connectionSetting
+        target <- optional $ argSetting "MODULE" "For example: Algebra.RangeSum" str
+        law <- optional $ setting [option, long "law", reader str, metavar "LAW", help "Only this law, for example exchange, or all"]
+        output <- outputSettings
+        pure $ Shapes Shapes.Command {..}
 
       apply = command "apply" "Find lemmas that prove a goal, and the premises that remain; without a GOAL, what follows from the assumptions" do
         connSetting <- connectionSetting
@@ -218,6 +228,7 @@ main = do
     Outline cmd -> Outline.outline cmd
     Apply cmd -> Apply.apply cmd
     Analogues cmd -> Analogues.analogues cmd
+    Shapes cmd -> Shapes.shapes cmd
     Deps cmd -> Search.dependencies cmd
     Uses cmd -> Search.uses cmd
     Interactive cmd -> Interactive.interactive cmd

@@ -69,6 +69,7 @@ library
       Aegle.Cli.Scan
       Aegle.Cli.Search
       Aegle.Cli.Serve
+      Aegle.Cli.Shapes
       Aegle.Cli.Source
       Aegle.Web
   other-modules:
@@ -193,6 +194,7 @@ test-suite aegle-app-test
       ApplyTests
       ImportTests
       PatternTests
+      ShapeTests
       Paths_aegle_app
   autogen-modules:
       Paths_aegle_app

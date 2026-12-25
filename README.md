@@ -368,6 +368,17 @@ aegle apply --have 'x ∣ y' --have 'x ∣ z' --about ℕ
 
 The renaming also translates the other lemmas of a module. `perhaps also in M` lists those whose translation is not indexed. They are suggestions, and may be false.
 
+### Laws by their form
+
+`aegle shapes MODULE` names the laws that the lemmas of a module state, such as homomorphism, exchange or map composition, and lists the operations with several laws of a fold. Without a module it lists such operations in all libraries: they may be instances of one fold.
+
+```sh
+aegle shapes Algebra.RangeSum
+aegle shapes --law "map composition"
+```
+
+It reads statements only and proves nothing. A law stated in an unusual form, or as a field of a record, is missed.
+
 ### Serve the web UI
 
 Serve the web UI with the generated HTML:
