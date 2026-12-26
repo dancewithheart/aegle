@@ -17,6 +17,11 @@ lawTests =
     testCase "a wrong value" $ found liftη (pis [fn, a, a] (fold (Var 2) (App (c "[_]") (Var 1)) === App (Var 2) (Var 0))) @?= [],
     testCase "fusion with a function in the first argument" $
       found fusion (pis [fn, a, a] (App (App (c "*") (fold (Var 2) (Var 1))) (Var 0) === fold (lam (App (App (c "*") (App (Var 3) (Var 0))) (Var 1))) (Var 1))) @?= [["fold", "≡"]],
+    testCase "an operation with its arguments in the other order" $ found liftη (pis [fn, a] (App (App (c "subst") (App (c "var") (Var 0))) (Var 1) === App (Var 1) (Var 0))) @?= [["subst", "var", "≡"]],
+    testCase "implicit types are ignored" $
+      found composition (pis [U, U, U, Pi "i" (Var 1) (Var 1), Pi "i" (Var 3) (Var 3), Var 4] (App (map' 5 3 (lam (App (Var 3) (App (Var 2) (Var 0))))) (Var 0) === App (map' 4 3 (Var 2)) (App (map' 5 4 (Var 1)) (Var 0)))) @?= [["map", "≡"]],
+    testCase "g in map g is a function" $
+      found composition (pis [a, a, a] (App (App (c "*") (App (App (c "*") (Var 2)) (Var 1))) (Var 0) === App (App (c "*") (Var 2)) (App (App (c "*") (Var 1)) (Var 0)))) @?= [],
     testCase "a premise is needed" $ found mono (pis [a, a] (le (h (Var 1)) (h (Var 0)))) @?= [],
     testCase "a premise is found" $ found mono (pis [a, a, le (Var 1) (Var 0)] (le (h (Var 2)) (h (Var 1)))) @?= [["h", "≤"]]
   ]
@@ -31,6 +36,15 @@ lawTests =
     fusion = law [relation, fn] [fn, fn, a] (rel 5 (App (Var 2) (App (App (Var 4) (Var 1)) (Var 0))) (App (App (Var 4) (lam (App (Var 3) (App (Var 2) (Var 0))))) (Var 0)))
     -- ≤ f | r | x y (x ≤ y) : f x ≤ f y
     mono = law [relation, fn] [a, a, rel 4 (Var 1) (Var 0)] (rel 5 (App (Var 4) (Var 2)) (App (Var 4) (Var 1)))
+    map' x y g = App (App (App (c "map") (Var x)) (Var y)) g
+    -- F ≈ map | r | A B C g h u : map (g ∘ h) u ≈ map g (map h u)
+    composition =
+      lawOf "shapes" $
+        pis
+          [Pi "A" U U, Pi "A" U (Pi "x" (App (Var 1) (Var 0)) (Pi "y" (App (Var 2) (Var 1)) U)), Pi "A" U (Pi "B" U (Pi "g" (Pi "i" (Var 1) (Var 1)) (Pi "x" (App (Var 4) (Var 2)) (App (Var 5) (Var 2)))))]
+          . pis [foldl' App (Opaque (QName "shapes" "S" "IsF")) [Var 2, Var 1, Var 0], U, U, U, Pi "i" (Var 1) (Var 1), Pi "i" (Var 3) (Var 3), App (Var 8) (Var 4)]
+          $ foldl' App (Var 8) [Var 3, App (map'' 5 3 (lam (App (Var 3) (App (Var 2) (Var 0))))) (Var 0), App (map'' 4 3 (Var 2)) (App (map'' 5 4 (Var 1)) (Var 0))]
+    map'' x y g = foldl' App (Var 7) [Var x, Var y, g]
     rel i x y = App (App (Var i) x) y
     pis binders t = foldr (Pi "x") t binders
     a = c "A"

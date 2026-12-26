@@ -15,7 +15,6 @@ import Aegle.Cli.Laws qualified as Laws
 import Aegle.Cli.Outline qualified as Outline
 import Aegle.Cli.Search qualified as Search
 import Aegle.Cli.Serve qualified as Serve
-import Aegle.Cli.Shapes qualified as Shapes
 import Aegle.Prelude hiding (reader)
 import Data.Text qualified as T
 import Hasql.Connection.Setting
@@ -40,7 +39,6 @@ data Command
   | Outline Outline.Command
   | Analogues Analogues.Command
   | Repeats Repeats.Command
-  | Shapes Shapes.Command
   | Laws Laws.Command
   | Apply Apply.Command
   | Deps Search.Lookup
@@ -64,7 +62,6 @@ instance HasParser Command where
         outline,
         analogues,
         repeatsCommand,
-        shapesCommand,
         lawsCommand,
         apply,
         command "deps" "List the constants that the statement of a declaration mentions" (Deps <$> nameQuery),
@@ -146,16 +143,11 @@ instance HasParser Command where
         minSize <- fromMaybe 12 <$> optional (argSetting "SIZE" "Leave out smaller statements; default 12" auto)
         pure $ Repeats Repeats.Command {..}
 
-      shapesCommand = command "shapes" "Recognise the laws of an operation: homomorphism, unit, map composition, exchange of sums; without a MODULE, operations that have the laws of a fold" do
-        connSetting <- connectionSetting
-        target <- optional $ argSetting "MODULE" "For example: Algebra.RangeSum" str
-        law <- optional $ setting [option, long "law", reader str, metavar "LAW", help "Only this law, for example exchange, or all"]
-        output <- outputSettings
-        pure $ Shapes Shapes.Command {..}
-
       lawsCommand = command "laws" "Find lemmas that are instances of the laws in a library of shapes, as JSON lines; tools/find-shapes ranks them" do
         connSetting <- connectionSetting
         patterns <- fromMaybe "agda-refactor-shapes" <$> optional (setting [option, long "shapes", reader str, metavar "LIBRARY", help "The library of shapes; default agda-refactor-shapes"])
+        shape <- optional (setting [option, long "shape", reader str, metavar "NAME", help "Only shapes with NAME in their names"])
+        part <- (,) <$> setting [option, long "part", reader auto, metavar "K", value 0, help "With --parts N: only every N-th law, from number K"] <*> setting [option, long "parts", reader auto, metavar "N", value 1, help "Divide the laws among N processes"]
         libraries <- many $ argSetting "LIBRARY" "Look only in this library, for example agda-number-theory" str
         pure $ Laws Laws.Command {..}
 
@@ -246,7 +238,6 @@ main = do
     Apply cmd -> Apply.apply cmd
     Analogues cmd -> Analogues.analogues cmd
     Repeats cmd -> Repeats.repeats cmd
-    Shapes cmd -> Shapes.shapes cmd
     Laws cmd -> Laws.laws cmd
     Deps cmd -> Search.dependencies cmd
     Uses cmd -> Search.uses cmd

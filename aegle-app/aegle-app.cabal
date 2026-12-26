@@ -71,7 +71,7 @@ library
       Aegle.Cli.Search
       Aegle.Cli.Serve
       Aegle.Cli.Laws
-      Aegle.Cli.Shapes
+      Aegle.Cli.Term
       Aegle.Cli.Source
       Aegle.Web
   other-modules:
@@ -197,7 +197,6 @@ test-suite aegle-app-test
       ImportTests
       PatternTests
       LawTests
-      ShapeTests
       Paths_aegle_app
   autogen-modules:
       Paths_aegle_app

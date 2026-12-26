@@ -370,14 +370,14 @@ The renaming also translates the other lemmas of a module. `perhaps also in M` l
 
 ### Laws by their form
 
-`aegle shapes MODULE` names the laws that the lemmas of a module state, such as homomorphism, exchange or map composition, and lists the operations with several laws of a fold. Without a module it lists such operations in all libraries: they may be instances of one fold.
+`aegle laws` finds lemmas that are instances of the laws in a library of shapes. A shape is an Agda record: its parameters are operations and its fields are laws. The default library is `agda-refactor-shapes`. `tools/find-shapes` groups the results by operation, and shows which laws are proved, which are proved by a separate induction, and which are missing.
 
 ```sh
-aegle shapes Algebra.RangeSum
-aegle shapes --law "map composition"
+tools/find-shapes Polynomial.Multilinear
+tools/find-shapes --by-hand
 ```
 
-It reads statements only and proves nothing. A law stated in an unusual form, or as a field of a record, is missed.
+It reads statements only and proves nothing. A law stated in another form than in the library is missed.
 
 ### Serve the web UI
 

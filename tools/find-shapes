@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Find the shapes of agda-refactor-shapes in our libraries, and the laws that they would give for free.
 
-  find-shapes                     all shapes, best opportunities first
+  find-shapes                     all shapes: which operations have which laws
+  find-shapes MODULE_OR_FILE…     operations with a law in these modules
+  find-shapes --by-hand           only operations with a law that an application of a general lemma could replace
+  find-shapes --single            also operations with a single law, which is often an accident
   find-shapes --shape IsAction    one shape
   find-shapes --library LIB       look in one library (may be repeated)
-  find-shapes --all               also operations without a law proved by induction
+  find-shapes --summary           number of operations for each shape
 
 A shape is a record of laws; the lemmas about the record are its derived laws. For each operation the output has
 
@@ -15,7 +18,9 @@ A shape is a record of laws; the lemmas about the record are its derived laws. F
   FREE     derived laws for which no lemma was found
 
 To search for a new law, add a record or lemma to agda-refactor-shapes, check it and run `aegle add` on its file.
-A proposal, not a proof: Agda has to confirm each replacement.
+The last field of a shape is its characteristic law. It is enough to report the shape, unless it has premises. Otherwise
+two laws from two different lemmas are needed, not counting congruence. No AI is involved. A proposal, not a proof: Agda
+has to confirm each replacement.
 """
 import argparse, collections, importlib.machinery, importlib.util, json, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -24,27 +29,40 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 loader = importlib.machinery.SourceFileLoader('repeated_lemmas', f'{HERE}/repeated-lemmas')
 sys.dont_write_bytecode = True
 rl = importlib.util.module_from_spec(importlib.util.spec_from_loader('repeated_lemmas', loader)); loader.exec_module(rl)
-# the largest library in one process, the others in a second one
+# the largest library, and the others; each pair of processes shares the laws
 LIBRARIES = [['agda-tensor-geometry'], ['agda-math', 'agda-linear-algebra', 'agda-polynomial-algebra', 'agda-probability', 'agda-finite-fourier', 'agda-qec', 'agda-coding-theory', 'agda-number-theory']]
 short = lambda name: name.split('.')[-1]
 
-def search(libraries):
-    run = subprocess.run([f'{HERE}/aegle-local', 'laws', *libraries], stdout=subprocess.PIPE, text=True)
+def search(job):
+    libraries, options = job
+    run = subprocess.run([f'{HERE}/aegle-local', 'laws', *libraries, *options], stdout=subprocess.PIPE, text=True)
     if run.returncode: sys.exit(run.returncode)
     return [json.loads(l) for l in run.stdout.splitlines()]
 
+def position(shape, field):
+    """Where the record declares the field."""
+    *module, record = shape.split('.')
+    text = open(f"{rl.RESEARCH}/agda-refactor-shapes/src/{'/'.join(module)}.agda").read()
+    return re.search(r'\n +(field )?' + re.escape(field) + r'\s*:', text[text.index(f'record {record} '):]).start()
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--shape'); ap.add_argument('--library', action='append'); ap.add_argument('--all', action='store_true')
+    ap.add_argument('module', nargs='*'); ap.add_argument('--shape'); ap.add_argument('--library', action='append'); ap.add_argument('--by-hand', action='store_true'); ap.add_argument('--single', action='store_true'); ap.add_argument('--summary', action='store_true')
     ap.add_argument('--limit', type=int, default=20); ap.add_argument('--json', action='store_true')
     a = ap.parse_args()
-    with ThreadPoolExecutor() as pool: rows = [r for rs in pool.map(search, [[l] for l in a.library] if a.library else LIBRARIES) for r in rs]
+    targets = {re.sub(r'^.*?src/', '', m).removesuffix('.agda').replace('/', '.') for m in a.module}
+    options = [['--shape', a.shape]] if a.shape else [['--part', str(k), '--parts', '2'] for k in range(2)]
+    jobs = [(ls, o) for ls in ([a.library] if a.library else LIBRARIES) for o in options]
+    with ThreadPoolExecutor(4) as pool: rows = [r for rs in pool.map(search, jobs) for r in rs]
     laws = {r['law']: r['shapes'] for r in rows if 'name' not in r}
+    congruence = {r['law'] for r in rows if 'name' not in r and r['congruence']}
+    conditional = {r['law'] for r in rows if 'name' not in r and r['premises']}
     fields, derived, uses = collections.defaultdict(list), collections.defaultdict(list), collections.defaultdict(collections.Counter)
     for law, shapes in laws.items():
         for s in shapes:
             if law.startswith(s['shape'] + '.'): fields[s['shape']].append(law); uses[s['shape']].update(s['positions'])
             elif law not in derived[s['shape']]: derived[s['shape']].append(law)
+    for shape in fields: fields[shape].sort(key=lambda f: position(shape, short(f)))
     # an instance is named by the operations that most fields mention, such as both maps of a Galois connection
     subject = {s: [str(p) for p in sorted(c) if c[p] == max(c.values())] for s, c in uses.items()}
     found, partial = collections.defaultdict(lambda: collections.defaultdict(dict)), collections.defaultdict(list)
@@ -65,6 +83,11 @@ def main():
         if a.shape and a.shape not in shape: continue
         present = [f for f in fields[shape] if f in have]
         if not present: continue
+        lemmas = [l for law in have for l in have[law]]
+        if targets and not any(m in targets for m, _ in lemmas) and not any(o.startswith(t + '.') for t in targets for o in op): continue
+        proper = [law for law in have if law not in congruence]
+        characteristic = len(fields[shape]) == 1 or fields[shape][-1] in have and fields[shape][-1] not in conditional
+        if not a.single and not characteristic and (len(proper) < 2 or len({l for law in proper for l in have[law]}) < 2): continue
         hand, other = {}, {}
         for law in derived[shape]:
             for (module, name), r in have.get(law, {}).items():
@@ -73,10 +96,13 @@ def main():
                 if not path: continue   # indexed, but no longer in the sources
                 recursive = any(re.search(r'(?:=|\s|\()' + re.escape(name) + r'(?:\s|\)|$)', c.split(' = ', 1)[-1]) for c in clauses if ' = ' in c)
                 (hand if recursive else other).setdefault(law, []).append(f"{name}  {path.replace(rl.RESEARCH + '/', '')}:{line}  ({len(clauses)} lines)")
-        if not hand and not a.all: continue
+        if a.by_hand and not hand: continue
         out.append({'shape': shape, 'operation': ', '.join(op), 'laws': {f: [f'{m}.{n}' for m, n in have[f]] for f in present}, 'by hand': hand, 'proved': other,
                     'missing': [f for f in fields[shape] if f not in have], 'free': [d for d in derived[shape] if d not in have]})
     out.sort(key=lambda o: (-len(o['laws']) / len(fields[o['shape']]), -sum(map(len, o['by hand'].values())), o['operation']))
+    if a.summary:
+        for shape, n in collections.Counter(o['shape'] for o in out).most_common(): print(f"{n:5}  {short(shape)}")
+        return
     if a.json: print(json.dumps(out[:a.limit], ensure_ascii=False)); return
     for o in out[:a.limit]:
         print(f"\n{short(o['shape'])}  {o['operation']}  ({len(o['laws'])} of {len(fields[o['shape']])} laws)")

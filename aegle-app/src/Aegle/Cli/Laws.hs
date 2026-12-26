@@ -19,7 +19,7 @@ module Aegle.Cli.Laws
 where
 
 import Aegle.Cli.Search (qualified, withConnect)
-import Aegle.Cli.Shapes hiding (Command (..), Shape (..))
+import Aegle.Cli.Term
 import Aegle.Core.Name
 import Aegle.Core.Term
 import Aegle.Database.Backend
@@ -38,6 +38,10 @@ import System.Exit
 data Command = Command
   { connSetting :: Setting,
     patterns :: T.Text,
+    -- | Only the laws of shapes with this text in their names.
+    shape :: Maybe T.Text,
+    -- | (k, n): every n-th law from the k-th, so that n processes can share the work.
+    part :: (Int, Int),
     -- | Where to look; everywhere if empty.
     libraries :: [T.Text]
   }
@@ -50,14 +54,24 @@ data Law = Law
     names :: M.Map Int T.Text,
     conclusion :: Term,
     -- | Premises that an instance must have.
-    premises :: [Term]
+    premises :: [Term],
+    -- | Variables for functions between types that the law quantifies over, as
+    -- g in map g. They stand only for functions.
+    arrows :: [Int],
+    -- | Variables for elements. They do not stand for a parameter of the
+    -- instance, such as its ring.
+    points :: [Int],
+    -- | Does the law only say that an operation respects the relation?
+    isCongruence :: Bool,
+    -- | How often the conclusion mentions its most frequent operation.
+    occurrences :: Int
   }
 
 -- | The law that a statement of the library expresses. There is none if the
 -- conclusion is not a relation of two terms that mentions an operation.
 lawOf :: T.Text -> Type -> Maybe Law
 lawOf library statement = do
-  let TeleView binders conclusion = teleView (normalise statement)
+  let TeleView binders conclusion = teleView (withoutTypes [] (normalise statement))
       TeleView named _ = teleView statement
       types = [(k, weakenBy (k + 1) a) | (k, (_, a)) <- zip [0 ..] binders]
       records = [(k, r, args) | (k, a) <- types, (Opaque r@(QName (LibName l) _ _), args) <- [spine a], l == library]
@@ -72,6 +86,11 @@ lawOf library statement = do
   (left, right) <- relation operations conclusion
   let needsPremises = elements left /= elements right
       premises = [a | needsPremises, (k, a) <- types, k < lastRecord, isPremise operations a]
+      quantified = \case Var (Index i) -> i < lastRecord && lookup i types == Just U; _ -> False
+      arrows = [k | (k, Pi _ a _) <- types, k < lastRecord, quantified a]
+      points = [k | (k, a) <- types, k < lastRecord, a /= U, k `notElem` arrows]
+      isCongruence = needsPremises && fst (spine left) == fst (spine right)
+      occurrences = most [i | (Var (Index i)) <- atoms conclusion, M.lookup i operations == Just False]
   guard $ any (not . null . operationsOf) (conclusion : premises)
   pure Law {names = M.fromList [(k, x) | (k, (Name x, _)) <- zip [0 ..] named], ..}
   where
@@ -89,18 +108,61 @@ lawOf library statement = do
           (Var (Index i), [_, _]) -> M.lookup (i - d) operations == Just True
           _ -> False
 
+-- | Leave out the arguments of variables that are types: map {A} {B} g becomes
+-- map g. An instance may have any implicit arguments there, because a variable
+-- for an operation stands for the operation with all its implicit arguments.
+withoutTypes :: [Type] -> Term -> Term
+withoutTypes = go
+  where
+    go context t = case t of
+      Pi x a b -> Pi x (go context a) (go (a : context) b)
+      Lam x b -> Lam x (go (Opaque (QName "" "" "") : context) b)
+      Sigma x a b -> Sigma x (go context a) (go (a : context) b)
+      Pair a b -> Pair (go context a) (go context b)
+      Proj1 a -> Proj1 (go context a)
+      Proj2 a -> Proj2 (go context a)
+      App _ _
+        | (Var i@(Index k), args) <- spine t,
+          a : _ <- drop k context ->
+            foldl' App (Var i) [go context x | (x, isType) <- zip args (typeArguments a <> repeat False), not isType]
+        | (f, args) <- spine t -> foldl' App f (map (go context) args)
+      _ -> t
+    typeArguments = \case Pi _ a b -> (a == U) : typeArguments b; _ -> []
+
 -- | A statement with its hypotheses, in the scope of the conclusion.
 data Statement = Statement
   { target :: Term,
     hypotheses :: [Term],
-    parameters :: S.Set Index
+    parameters :: S.Set Index,
+    -- | How often the conclusion mentions its most frequent constant.
+    repetitions :: Int
   }
+
+most :: Ord a => [a] -> Int
+most xs = foldl' max 0 (M.fromListWith (+) [(x, 1) | x <- xs])
+
+-- | The free variables and constants of a term, with repetitions.
+atoms :: Term -> [Term]
+atoms = go 0
+  where
+    go d = \case
+      Var i -> [Var (i - d) | i >= d]
+      t@(Opaque _) -> [t]
+      U -> []
+      Pi _ a b -> go d a <> go (d + 1) b
+      Lam _ b -> go (d + 1) b
+      App a b -> go d a <> go d b
+      Sigma _ a b -> go d a <> go (d + 1) b
+      Pair a b -> go d a <> go d b
+      Proj1 a -> go d a
+      Proj2 a -> go d a
 
 statementOf :: Type -> Statement
 statementOf t = Statement {..}
   where
     TeleView binders target = teleView (normalise t)
     hypotheses = [weakenBy (k + 1) a | (k, (_, a)) <- zip [0 ..] binders]
+    repetitions = most [t' | t'@(Opaque _) <- atoms target]
     parameters = foldMap freeVars [a | a <- hypotheses, not (isRelation a)]
     isRelation = \case
       Pi _ _ b -> isRelation b
@@ -111,10 +173,19 @@ instances :: Law -> Statement -> [M.Map Int QName]
 instances law Statement {..} =
   take 8 . nubOrd $
     [ M.mapMaybeWithKey (\k t -> if k `M.member` law.operations then headName t else Nothing) env
-      | t <- orientations target,
-        env <- match law parameters 0 law.conclusion t M.empty >>= \env -> foldM premise env law.premises
+      | repetitions >= law.occurrences, -- fails early for most laws
+        t <- orientations target,
+        env <- match law parameters 0 law.conclusion t M.empty >>= \env -> foldM premise env law.premises,
+        all (maybe True isFunction . (`M.lookup` env)) law.arrows,
+        all (maybe True (not . isParameter) . (`M.lookup` env)) law.points
     ]
   where
+    isParameter = \case Var i -> i `S.member` parameters; _ -> False
+    isFunction t = case spine t of
+      (Lam _ _, []) -> True
+      (Var (Index i), args) | a : _ <- drop i hypotheses -> arity a > length args
+      _ -> False
+    arity = \case Pi _ _ b -> 1 + arity b; _ -> 0 :: Int
     premise env p = [env' | h <- hypotheses, h' <- orientations h, env' <- match law parameters 0 p h' env]
     -- an equation may be written in the other direction
     orientations t = case t of
@@ -141,9 +212,17 @@ match law parameters = go
         | (Var (Index i), as) <- spine p, i >= d, Just v <- M.lookup (i - d) env, not (isOperation (i - d)), Just as' <- traverse (value d env) as -> [env | foldl' beta (weakenBy d v) as' == t]
         | (Var (Index i), as) <- spine p, i >= d, (i - d) `M.notMember` env, not (isOperation (i - d)), Just ks <- traverse (local d) as, length (nubOrd ks) == length ks -> maybe [] (\v -> assign (i - d) v env) (abstract d ks t)
         | Var (Index i) <- f, i >= d -> [env'' | (s, context) <- zip (map fst (arguments t)) (contexts t), not (null (freeVars s)) || null (freeVars a), Just v <- [outside d context], env' <- assign (i - d) v env, env'' <- go d a s env']
-        | App g b <- t -> go d f g env >>= go d a b
+        | App g b <- t -> (go d f g env >>= go d a b) <> flipped d f a t env
         | otherwise -> []
       _ -> [env | p == t]
+
+    -- an operation of two arguments may take them in the other order
+    flipped d f a t env = case (f, t) of
+      (App (Var (Index i)) q, App (App h x) y)
+        | i >= d && M.lookup (i - d) law.operations == Just False,
+          Just h' <- outside d h ->
+            assign (i - d) (Lam "_" (Lam "_" (App (App (weakenBy 2 h') (Var 0)) (Var 1)))) env >>= go d q y >>= go d a x
+      _ -> []
 
     isOperation k = k `M.member` law.operations
 
@@ -156,6 +235,7 @@ match law parameters = go
       (Nothing, Just False) -> [M.insert k v env | isJust (headName v), isFunction k || constant parameters v]
     -- where an operation takes its argument, if that is not the last one
     place = \case
+      Lam _ (Lam _ b) -> (\(_, as) -> (length as, elemIndex (Var 1) as)) (spine b)
       Lam _ b -> (\(_, as) -> (length as, elemIndex (Var 0) as)) (spine b)
       _ -> (0, Nothing)
     isFunction k = k `S.member` functions
@@ -207,9 +287,10 @@ laws :: Command -> IO ()
 laws Command {..} = withConnect connSetting \conn -> do
   let read' :: Maybe T.Text -> (a -> LibraryItem -> IO a) -> a -> IO a
       read' library step = foldStatements conn library Nothing [] (NE.singleton []) (\acc -> foldM step acc . filter usable)
-  known <- read' (Just patterns) (\acc item -> pure ([(item, law) | Just law <- [lawOf patterns item.originalSignature]] <> acc)) []
+  let share (k, n) xs = [x | (i, x) <- zip [0 ..] xs, i `mod` max 1 n == k]
+  known <- share part <$> read' (Just patterns) (\acc item -> pure ([(item, law) | Just law <- [lawOf patterns item.originalSignature], maybe True (\x -> any ((x `T.isInfixOf`) . qualified . fst) law.shapesOf) shape] <> acc)) []
   when (null known) . die $ "No laws in the library " <> T.unpack patterns <> ". Add it: aegle add src/Shape/*.agda"
-  for_ (reverse known) \(item, law) -> print' $ JSON.object ["law" .= qualified item.canonicalName, "shapes" .= [JSON.object ["shape" .= r, "positions" .= [j | (j, i) <- args, i `elem` mentioned law]] | (r, args) <- shapeNames law]]
+  for_ (reverse known) \(item, law) -> print' $ JSON.object ["law" .= qualified item.canonicalName, "congruence" .= law.isCongruence, "premises" .= not (null law.premises), "shapes" .= [JSON.object ["shape" .= r, "positions" .= [j | (j, i) <- args, i `elem` mentioned law]] | (r, args) <- shapeNames law]]
   for_ (if null libraries then [Nothing] else map Just libraries) \library ->
     read' library (\() item -> unless (libraryOf item == patterns) (report known item)) ()
   where
