@@ -22,4 +22,18 @@ if [[ -z ${AEGLE_SOURCES+set} ]]; then
 fi
 limits=(-A16M -N4)
 if [[ ${1-} == add ]]; then limits=(-A16M -N2 -M${AEGLE_HEAP:-4G}); fi
+# `find` reads its argument as a statement. If a single word matches nothing,
+# look for the name in the index, then in the current sources.
+if [[ $# == 2 && $1 == find && $2 =~ ^[^[:space:],→-][^[:space:],→]{2,}$ ]]; then
+  err=$(mktemp); trap 'rm -f "$err"' EXIT
+  rc=0; out=$("$AEGLE" "$@" +RTS "${limits[@]}" -RTS 2>"$err") || rc=$?
+  if grep -qE '0 of 0 matches|No indexed definition is called' <<< "$out$(cat "$err")"; then
+    echo "No statement mentions $2. Looking for the name:"
+    if named=$("$AEGLE" lookup "$2" +RTS "${limits[@]}" -RTS 2>/dev/null) && [[ $named != "No declaration is called"* ]]; then echo "$named"; exit 0; fi
+    IFS=: read -ra dirs <<< "$AEGLE_SOURCES"
+    if named=$(grep -rnF --include='*.agda' -- "$2" "${dirs[@]}" | grep -E ':[0-9]+: *((open )?(module|record|data) |[^ ]+ +:)' | grep -vF 'open import'); then
+      echo "Not indexed; in the sources:"; head -10 <<< "$named"; exit 0; fi
+  fi
+  [[ -z ${named-} && -z $out ]] || printf '%s\n' "$out"; cat "$err" >&2; exit $rc
+fi
 exec "$AEGLE" "$@" +RTS "${limits[@]}" -RTS
