@@ -25,11 +25,18 @@ lawTests =
     testCase "g in map g is a function" $
       found composition (pis [a, a, a] (App (App (c "*") (App (App (c "*") (Var 2)) (Var 1))) (Var 0) === App (App (c "*") (Var 2)) (App (App (c "*") (Var 1)) (Var 0)))) @?= [],
     testCase "a premise is needed" $ found mono (pis [a, a] (le (h (Var 1)) (h (Var 0)))) @?= [],
-    testCase "a premise is found" $ found mono (pis [a, a, le (Var 1) (Var 0)] (le (h (Var 2)) (h (Var 1)))) @?= [["h", "≤"]]
+    testCase "a premise is found" $ found mono (pis [a, a, le (Var 1) (Var 0)] (le (h (Var 2)) (h (Var 1)))) @?= [["h", "≤"]],
+    -- P → (∀ i → P (inl i)) → (∀ j → P (inr j)) → ∀ x → P x
+    testCase "elimination" $ eliminated [predicate, Pi "i" a (App (Var 1) (App (c "inl") (Var 0))), Pi "j" a (App (Var 2) (App (c "inr") (Var 0))), a] (App (Var 3) (Var 0)) @?= Just (False, ["inl", "inr"]),
+    testCase "induction" $ eliminated [predicate, App (Var 0) (c "zero"), Pi "n" a (Pi "p" (App (Var 2) (Var 0)) (App (Var 3) (App (c "suc") (Var 1)))), a] (App (Var 3) (Var 0)) @?= Just (True, ["zero", "suc"]),
+    testCase "a premise about the element is not an elimination" $ eliminated [predicate, a, App (Var 1) (App (c "inl") (Var 0))] (App (Var 2) (Var 1)) @?= Nothing,
+    testCase "a premise for a variable is not an elimination" $ eliminated [predicate, Pi "i" a (App (Var 1) (Var 0)), a] (App (Var 2) (Var 0)) @?= Nothing
   ]
   where
     found (Just law) t = map (\env -> sortOn id [x | QName _ _ (Name x) <- M.elems env]) (instances law (statementOf t))
     found Nothing _ = error "not a law"
+    eliminated binders t = (\(Elimination cs inductive) -> (inductive, [x | QName _ _ (Name x) <- cs])) <$> elimination (statementOf (pis binders t))
+    predicate = Pi "x" a U
     law ops vars t = lawOf "shapes" (pis (ops <> [foldl' App (Opaque (QName "shapes" "S" "IsS")) [Var (Index (length ops - 1 - i)) | i <- [0 .. length ops - 1]]] <> vars) t)
     relation = Pi "x" a (Pi "y" a U)
     -- ≈ η lift | r | g a : lift g (η a) ≈ g a

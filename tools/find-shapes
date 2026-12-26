@@ -19,7 +19,9 @@ A shape is a record of laws; the lemmas about the record are its derived laws. F
 
 To search for a new law, add a record or lemma to agda-refactor-shapes, check it and run `aegle add` on its file.
 The last field of a shape is its characteristic law. It is enough to report the shape, unless it has premises. Otherwise
-two laws from two different lemmas are needed, not counting congruence. No AI is involved. A proposal, not a proof: Agda
+two laws from two different lemmas are needed, not counting congruence. Elimination and induction rules (IsCover,
+IsInductive) are recognised by their form, and their operation is the list of constructors: several lemmas with one list
+are copies of one rule. No AI is involved. A proposal, not a proof: Agda
 has to confirm each replacement.
 """
 import argparse, collections, importlib.machinery, importlib.util, json, os, re, subprocess, sys

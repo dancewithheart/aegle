@@ -6,6 +6,9 @@
 -- become constants, and the variables after them may become any terms. A new
 -- law therefore needs only a new lemma in the library. A relation whose name
 -- contains ≈ stands for equalities, and one with ≤ or ⊑ for other relations.
+--
+-- Elimination rules are recognised by their form, because their conclusion is a
+-- predicate and not a relation.
 module Aegle.Cli.Laws
   ( Command (..),
     laws,
@@ -15,6 +18,8 @@ module Aegle.Cli.Laws
     lawOf,
     instances,
     statementOf,
+    Elimination (..),
+    elimination,
   )
 where
 
@@ -200,6 +205,34 @@ instances law Statement {..} =
       Pi x a b -> Pi x a <$> orientations b
       _ -> [t]
 
+-- | An elimination rule: P x holds for all x if P holds for the elements that
+-- the constructors build.
+data Elimination = Elimination
+  { constructors :: [QName],
+    -- | Does a premise assume P for a part of the element that it builds?
+    isInductive :: Bool
+  }
+  deriving stock (Eq, Show)
+
+elimination :: Statement -> Maybe Elimination
+elimination Statement {..} = do
+  (Var predicate, args) <- Just (spine target)
+  Var x <- listToMaybe (reverse args)
+  -- P and x are arbitrary: P is a family of types, and nothing is assumed about x
+  guard $ x /= predicate && maybe False endsInSort (typeOf predicate) && maybe False (not . endsInSort) (typeOf x)
+  guard $ all ((x `S.notMember`) . freeVars) hypotheses
+  let premises = [p | h <- reverse hypotheses, Just p <- [premise 0 False h]]
+      premise d recursive = \case
+        Pi _ a b -> premise (d + 1) (recursive || isJust (premise d False a)) b
+        t | (Var i, as) <- spine t, i == predicate + d -> (recursive,) <$> listToMaybe (reverse as)
+        _ -> Nothing
+  names <- traverse (constructor . snd) premises
+  guard $ not (null names)
+  pure Elimination {constructors = names, isInductive = any fst premises}
+  where
+    typeOf (Index i) = listToMaybe (drop i hypotheses)
+    constructor t = case spine t of (Opaque q, _) -> Just q; _ -> Nothing
+
 type Env = M.Map Int Term
 
 -- | match law parameters d p t: extend the values of the variables of the law
@@ -296,11 +329,17 @@ laws Command {..} = withConnect connSetting \conn -> do
       read' library step = foldStatements conn library Nothing [] (NE.singleton []) (\acc -> foldM step acc . filter usable)
   let share (k, n) xs = [x | (i, x) <- zip [0 ..] xs, i `mod` max 1 n == k]
   known <- share part <$> read' (Just patterns) (\acc item -> pure ([(item, law) | Just law <- [lawOf patterns item.originalSignature], maybe True (\x -> any ((x `T.isInfixOf`) . qualified . fst) law.shapesOf) shape] <> acc)) []
-  when (null known) . die $ "No laws in the library " <> T.unpack patterns <> ". Add it: aegle add src/Shape/*.agda"
+  when (null known && not eliminations) . die $ "No laws in the library " <> T.unpack patterns <> ". Add it: aegle add src/Shape/*.agda"
   for_ (reverse known) \(item, law) -> print' $ JSON.object ["law" .= qualified item.canonicalName, "congruence" .= law.isCongruence, "premises" .= not (null law.premises), "shapes" .= [JSON.object ["shape" .= r, "positions" .= [j | (j, i) <- args, i `elem` mentioned law]] | (r, args) <- shapeNames law]]
+  when eliminations . for_ [False, True] $ \inductive ->
+    print' $ JSON.object ["law" .= rule inductive, "congruence" .= False, "premises" .= False, "shapes" .= [JSON.object ["shape" .= eliminator inductive, "positions" .= [0 :: Int]]]]
   for_ (if null libraries then [Nothing] else map Just libraries) \library ->
     read' library (\() item -> unless (libraryOf item == patterns) (report known item)) ()
   where
+    -- the rules are searched once, by the process with the first part
+    eliminations = fst part == 0 && maybe True (\x -> any ((x `T.isInfixOf`) . eliminator) [False, True]) shape
+    eliminator inductive = "Shape.Elimination." <> if inductive then "IsInductive" else "IsCover" :: T.Text
+    rule inductive = eliminator inductive <> if inductive then ".ind" else ".elim"
     usable item = item.kind == DKFunction && isNothing item.copyOf
     libraryOf item = let QName (LibName l) _ _ = item.canonicalName in l
     -- the operations in the statement that are not relations
@@ -310,7 +349,18 @@ laws Command {..} = withConnect connSetting \conn -> do
     report known item =
       let statement = statementOf item.originalSignature
           QName _ _ (Name name) = item.canonicalName
-       in for_ known \(source, law) -> for_ (instances law statement) \env ->
+       in do
+          when eliminations . for_ (elimination statement) $ \Elimination {..} ->
+            print' $
+              JSON.object
+                [ "law" .= rule isInductive,
+                  "library" .= libraryOf item,
+                  "module" .= (coerce item.moduleName :: T.Text),
+                  "name" .= name,
+                  "shapes" .= [JSON.object ["shape" .= eliminator isInductive, "operations" .= M.singleton ("0" :: T.Text) (T.intercalate " | " (sort (map qualified constructors)))]],
+                  "operations" .= M.empty @T.Text @T.Text
+                ]
+          for_ known \(source, law) -> for_ (instances law statement) \env ->
             print' $
               JSON.object
                 [ "law" .= qualified source.canonicalName,
