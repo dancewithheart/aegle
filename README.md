@@ -379,6 +379,15 @@ tools/find-shapes --by-hand
 
 It reads statements only and proves nothing. A law stated in another form than in the library is missed.
 
+`aegle shapes MODULE` names the laws that the lemmas of a module state, such as homomorphism, exchange or map composition, and lists the operations with several laws of a fold. Without a module it lists such operations in all libraries: they may be instances of one fold.
+
+```sh
+aegle shapes Algebra.RangeSum
+aegle shapes --law "map composition"
+```
+
+It reads statements only and proves nothing. A law stated in an unusual form, or as a field of a record, is missed.
+
 ### Serve the web UI
 
 Serve the web UI with the generated HTML:
