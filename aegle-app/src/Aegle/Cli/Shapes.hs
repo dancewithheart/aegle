@@ -13,6 +13,20 @@ module Aegle.Cli.Shapes
     Shape (..),
     recognise,
     foldLaws,
+
+    -- * Terms, for "Aegle.Cli.Laws"
+    normalise,
+    isEquality,
+    constant,
+    headName,
+    sameHead,
+    spine,
+    arguments,
+    under,
+    etaApp,
+    etaLam,
+    beta,
+    rename,
   )
 where
 
@@ -77,11 +91,6 @@ recognise statement = case spine conclusion of
     parameters = foldMap freeVars [a | a <- hypotheses, isNothing (sides a)]
 
     premises = mapMaybe sides hypotheses
-
-    isEquality relation = case spine relation of
-      (Opaque (QName _ _ (Name x)), _) -> any (`T.isInfixOf` x) ["≡", "≈", "≋", "≗", "≐", "≃", "≅", "∼", "≑", "＝", "Id", "htpy", "eq"]
-      (Var _, _) -> True
-      _ -> False
 
     congruence relation l r
       | l /= r, covered 0 l r, (l, r) `notElem` map snd premises =
@@ -319,6 +328,12 @@ recognise statement = case spine conclusion of
       _ -> False
 
     shape law operation others = Shape {operation = operation >>= headName, with = mapMaybe headName others, ..}
+
+isEquality :: Term -> Bool
+isEquality relation = case spine relation of
+  (Opaque (QName _ _ (Name x)), _) -> any (`T.isInfixOf` x) ["≡", "≈", "≋", "≗", "≐", "≃", "≅", "∼", "≑", "＝", "Id", "htpy", "eq"]
+  (Var _, _) -> True
+  _ -> False
 
 -- | Is the term a constant, such as 0# of a ring, given the variables that are
 -- parameters? A term computed from closed terms, such as + 3, is not one:

@@ -11,6 +11,7 @@ import Aegle.Cli.Find qualified as Find
 import Aegle.Cli.Import qualified as Import
 import Aegle.Cli.Index qualified as Index
 import Aegle.Cli.Interactive qualified as Interactive
+import Aegle.Cli.Laws qualified as Laws
 import Aegle.Cli.Outline qualified as Outline
 import Aegle.Cli.Search qualified as Search
 import Aegle.Cli.Serve qualified as Serve
@@ -40,6 +41,7 @@ data Command
   | Analogues Analogues.Command
   | Repeats Repeats.Command
   | Shapes Shapes.Command
+  | Laws Laws.Command
   | Apply Apply.Command
   | Deps Search.Lookup
   | Uses Search.Lookup
@@ -63,6 +65,7 @@ instance HasParser Command where
         analogues,
         repeatsCommand,
         shapesCommand,
+        lawsCommand,
         apply,
         command "deps" "List the constants that the statement of a declaration mentions" (Deps <$> nameQuery),
         command "uses" "List the declarations whose statement mentions a constant" (Uses <$> nameQuery),
@@ -149,6 +152,12 @@ instance HasParser Command where
         law <- optional $ setting [option, long "law", reader str, metavar "LAW", help "Only this law, for example exchange, or all"]
         output <- outputSettings
         pure $ Shapes Shapes.Command {..}
+
+      lawsCommand = command "laws" "Find lemmas that are instances of the laws in a library of shapes, as JSON lines; tools/find-shapes ranks them" do
+        connSetting <- connectionSetting
+        patterns <- fromMaybe "agda-refactor-shapes" <$> optional (setting [option, long "shapes", reader str, metavar "LIBRARY", help "The library of shapes; default agda-refactor-shapes"])
+        libraries <- many $ argSetting "LIBRARY" "Look only in this library, for example agda-number-theory" str
+        pure $ Laws Laws.Command {..}
 
       apply = command "apply" "Find lemmas that prove a goal, and the premises that remain; without a GOAL, what follows from the assumptions" do
         connSetting <- connectionSetting
@@ -238,6 +247,7 @@ main = do
     Analogues cmd -> Analogues.analogues cmd
     Repeats cmd -> Repeats.repeats cmd
     Shapes cmd -> Shapes.shapes cmd
+    Laws cmd -> Laws.laws cmd
     Deps cmd -> Search.dependencies cmd
     Uses cmd -> Search.uses cmd
     Interactive cmd -> Interactive.interactive cmd

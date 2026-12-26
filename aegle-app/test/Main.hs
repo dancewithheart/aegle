@@ -31,6 +31,7 @@ import Hasql.Statement (Statement (..))
 import Paths_aegle_app (getDataFileName)
 import ImportTests
 import PatternTests
+import LawTests
 import ShapeTests
 import System.Directory
 import System.Environment
@@ -46,7 +47,7 @@ main = do
   setEnv "AGDA_DIR" agdaDir
   url <- lookupEnv "AEGLE_TEST_DATABASE_URL"
   defaultMain $ testGroup "Aegle index" $
-    outputTests <> analogueTests <> shapeTests <> applyTests <> patternTests <> importTests <> settingsTests <> maybe [] (resumeTests . T.pack) url
+    outputTests <> analogueTests <> shapeTests <> lawTests <> applyTests <> patternTests <> importTests <> settingsTests <> maybe [] (resumeTests . T.pack) url
 
 outputTests :: [TestTree]
 outputTests =
