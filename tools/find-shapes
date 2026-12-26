@@ -69,7 +69,7 @@ def main():
     for r in rows:
         if 'name' not in r or re.search('Example|Rejection|Smallwood', r['module']): continue
         # a relation of the shape must match an operator, not a type such as the Matrix in `M : Matrix m n`
-        if any(re.fullmatch('_[≤⊑≈~]′?_', k) and '_' not in rl.base(v) for k, v in r['operations'].items()): continue
+        if any(re.fullmatch('_[≤⊑≈~]′?_', k) and not re.search('[_≤⊑≈≋≡~∼]', rl.base(v)) for k, v in r['operations'].items()): continue
         for s in r['shapes']:
             ops = [s['operations'].get(p) for p in subject.get(s['shape'], [])]
             key = tuple(o and rl.base(o) for o in ops)

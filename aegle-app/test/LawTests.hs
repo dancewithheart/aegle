@@ -20,6 +20,8 @@ lawTests =
     testCase "an operation with its arguments in the other order" $ found liftη (pis [fn, a] (App (App (c "subst") (App (c "var") (Var 0))) (Var 1) === App (Var 1) (Var 0))) @?= [["subst", "var", "≡"]],
     testCase "implicit types are ignored" $
       found composition (pis [U, U, U, Pi "i" (Var 1) (Var 1), Pi "i" (Var 3) (Var 3), Var 4] (App (map' 5 3 (lam (App (Var 3) (App (Var 2) (Var 0))))) (Var 0) === App (map' 4 3 (Var 2)) (App (map' 5 4 (Var 1)) (Var 0)))) @?= [["map", "≡"]],
+    testCase "implicit indices are ignored" $
+      found relative (pis [o, o, j 1, Pi "i" (j 2) (t' 2)] (foldl' App (c "subst") [Var 3, Var 2, foldl' App (c "var") [Var 3, Var 1], Var 0] === App (Var 0) (Var 1))) @?= [["subst", "var", "≡"]],
     testCase "g in map g is a function" $
       found composition (pis [a, a, a] (App (App (c "*") (App (App (c "*") (Var 2)) (Var 1))) (Var 0) === App (App (c "*") (Var 2)) (App (App (c "*") (Var 1)) (Var 0)))) @?= [],
     testCase "a premise is needed" $ found mono (pis [a, a] (le (h (Var 1)) (h (Var 0)))) @?= [],
@@ -44,6 +46,15 @@ lawTests =
           [Pi "A" U U, Pi "A" U (Pi "x" (App (Var 1) (Var 0)) (Pi "y" (App (Var 2) (Var 1)) U)), Pi "A" U (Pi "B" U (Pi "g" (Pi "i" (Var 1) (Var 1)) (Pi "x" (App (Var 4) (Var 2)) (App (Var 5) (Var 2)))))]
           . pis [foldl' App (Opaque (QName "shapes" "S" "IsF")) [Var 2, Var 1, Var 0], U, U, U, Pi "i" (Var 1) (Var 1), Pi "i" (Var 3) (Var 3), App (Var 8) (Var 4)]
           $ foldl' App (Var 8) [Var 3, App (map'' 5 3 (lam (App (Var 3) (App (Var 2) (Var 0))))) (Var 0), App (map'' 4 3 (Var 2)) (App (map'' 5 4 (Var 1)) (Var 0))]
+    -- ≈ pure >>= | r | n m u g : pure u >>= g ≈ g u, for T : O → Set
+    relative =
+      law
+        [Pi "n" o (Pi "x" (t' 0) (Pi "y" (t' 1) U)), Pi "n" o (Pi "u" (j 0) (t' 1)), Pi "n" o (Pi "m" o (Pi "x" (t' 1) (Pi "g" (Pi "i" (j 2) (t' 2)) (t' 2))))]
+        [o, o, j 1, Pi "i" (j 2) (t' 2)]
+        (foldl' App (Var 7) [Var 2, foldl' App (Var 5) [Var 3, Var 2, foldl' App (Var 6) [Var 3, Var 1], Var 0], App (Var 0) (Var 1)])
+    o = c "O"
+    j = App (c "J") . Var
+    t' = App (c "T") . Var
     map'' x y g = foldl' App (Var 7) [Var x, Var y, g]
     rel i x y = App (App (Var i) x) y
     pis binders t = foldr (Pi "x") t binders

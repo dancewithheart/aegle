@@ -108,8 +108,10 @@ lawOf library statement = do
           (Var (Index i), [_, _]) -> M.lookup (i - d) operations == Just True
           _ -> False
 
--- | Leave out the arguments of variables that are types: map {A} {B} g becomes
--- map g. An instance may have any implicit arguments there, because a variable
+-- | Leave out the arguments of variables that are types or indices: map {A} {B} g
+-- becomes map g. An index is an argument on which the rest of the type depends,
+-- as n in ∀ {n} → T n → T n; a function is not an index, because a proof about it
+-- may follow. An instance may have any implicit arguments there, because a variable
 -- for an operation stands for the operation with all its implicit arguments.
 withoutTypes :: [Type] -> Term -> Term
 withoutTypes = go
@@ -127,13 +129,16 @@ withoutTypes = go
             foldl' App (Var i) [go context x | (x, isType) <- zip args (typeArguments a <> repeat False), not isType]
         | (f, args) <- spine t -> foldl' App f (map (go context) args)
       _ -> t
-    typeArguments = \case Pi _ a b -> (a == U) : typeArguments b; _ -> []
+    typeArguments = \case Pi _ a b -> (a == U || not (isPi a) && 0 `S.member` freeVars b) : typeArguments b; _ -> []
+    isPi = \case Pi {} -> True; _ -> False
 
 -- | A statement with its hypotheses, in the scope of the conclusion.
 data Statement = Statement
   { target :: Term,
     hypotheses :: [Term],
     parameters :: S.Set Index,
+    -- | Also the parameters in the types of the variables of the conclusion.
+    objectParameters :: S.Set Index,
     -- | How often the conclusion mentions its most frequent constant.
     repetitions :: Int
   }
@@ -164,6 +169,8 @@ statementOf t = Statement {..}
     hypotheses = [weakenBy (k + 1) a | (k, (_, a)) <- zip [0 ..] binders]
     repetitions = most [t' | t'@(Opaque _) <- atoms target]
     parameters = foldMap freeVars [a | a <- hypotheses, not (isRelation a)]
+    -- a variable that the conclusion mentions is an object, as p : Poly R n, not a premise
+    objectParameters = parameters <> foldMap freeVars [a | (k, a) <- zip [0 ..] hypotheses, k `S.member` freeVars target]
     isRelation = \case
       Pi _ _ b -> isRelation b
       a | (_, args) <- spine a -> length args >= 2
@@ -175,7 +182,7 @@ instances law Statement {..} =
     [ M.mapMaybeWithKey (\k t -> if k `M.member` law.operations then headName t else Nothing) env
       | repetitions >= law.occurrences, -- fails early for most laws
         t <- orientations target,
-        env <- match law parameters 0 law.conclusion t M.empty >>= \env -> foldM premise env law.premises,
+        env <- match law objectParameters 0 law.conclusion t M.empty >>= \env -> foldM premise env law.premises,
         all (maybe True isFunction . (`M.lookup` env)) law.arrows,
         all (maybe True (not . isParameter) . (`M.lookup` env)) law.points
     ]
@@ -186,7 +193,7 @@ instances law Statement {..} =
       (Var (Index i), args) | a : _ <- drop i hypotheses -> arity a > length args
       _ -> False
     arity = \case Pi _ _ b -> 1 + arity b; _ -> 0 :: Int
-    premise env p = [env' | h <- hypotheses, h' <- orientations h, env' <- match law parameters 0 p h' env]
+    premise env p = [env' | h <- hypotheses, h' <- orientations h, env' <- match law objectParameters 0 p h' env]
     -- an equation may be written in the other direction
     orientations t = case t of
       App (App relation l) r | isEquality relation -> [t, App (App relation r) l]
