@@ -295,6 +295,7 @@ measured.
 
 | Date | Change | Commit | Before | After | Method |
 |---|---|---|---|---|---|
+| 26 Dec | `fp-opportunities` finds monads and lenses; the fusion law of polynomial evaluation replaces separate proofs | aegle `c578b60`, `720a7f9`; agda-polynomial-algebra `29a475b` | fusion proved separately in 5 places | one law, 5 instances, statements unchanged | 78 tool tests; 5 modules of the library and 8 top clients in agda-tensor-geometry pass |
 | 25 Dec | `Coding.KaikkonenRosendahl`: leaders certified by adding columns; expensive step proved for a variable | agda-coding-theory `4ab0caa` | 514 s | 23 s | `--profile=definitions`, one run each, imports checked; the old run shared the machine with other checks |
 | 25 Dec | One sum over binary words, `Probability.BinarySums` | agda-probability `9ea4b9a`, agda-coding-theory `8f57068` | 8 more inductions | 17 lines fewer | 26 top clients (72 dependents) pass; `CoordinateMonotonicityExample` 195 s both |
 | 2026-12-24 | `find`: indexes on the parts of names, one parallel scan, concurrent decoding | aegle `89f6933` | 1.3–5.8 s | 0.9–2.5 s, the same results | seven patterns on the index of 171,000 definitions, one run each, two or fewer Agda checks running; the version before already had the new database indexes |
