@@ -295,7 +295,7 @@ measured.
 
 | Date | Change | Commit | Before | After | Method |
 |---|---|---|---|---|---|
-| 26 Dec | Remaining sum laws, one certificate proof, and removal of the planar model without an instance | agda-tensor-geometry `2cfb279`…`41e2287`, linear-algebra `872227c`, qec `9462395`, math `00666ec`…`71d71ab` | separate inductions; three copies; vacuous theorems | about 440 fewer lines in agda-tensor-geometry; no theorem weakened | all top clients of the changed modules pass with patched Agda |
+| 26 Dec | Remaining sum laws, one certificate proof, and removal of the planar model without an instance | agda-tensor-geometry `2cfb279`…`41e2287`, linear-algebra `872227c`, qec `9462395`, math `00666ec`…`71d71ab` | separate inductions; three copies; vacuous theorems | about 430 fewer lines in agda-tensor-geometry; no theorem weakened | all top clients of the changed modules pass with patched Agda |
 | 26 Dec | `fp-opportunities` finds monads and lenses; the fusion law of polynomial evaluation replaces separate proofs | aegle `c578b60`, `720a7f9`; agda-polynomial-algebra `29a475b` | fusion proved separately in 5 places | one law, 5 instances, statements unchanged | 78 tool tests; 5 modules of the library and 8 top clients in agda-tensor-geometry pass |
 | 25 Dec | `Coding.KaikkonenRosendahl`: leaders certified by adding columns; expensive step proved for a variable | agda-coding-theory `4ab0caa` | 514 s | 23 s | `--profile=definitions`, one run each, imports checked; the old run shared the machine with other checks |
 | 25 Dec | One sum over binary words, `Probability.BinarySums` | agda-probability `9ea4b9a`, agda-coding-theory `8f57068` | 8 more inductions | 17 lines fewer | 26 top clients (72 dependents) pass; `CoordinateMonotonicityExample` 195 s both |
