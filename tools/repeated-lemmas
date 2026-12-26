@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Find lemmas that are proved more than once, and rank them by the proof lines that sharing would remove.
+
+  repeated-lemmas                          the best candidates of all our libraries
+  repeated-lemmas MODULE_OR_FILE…          lemmas of these modules that also exist elsewhere
+  repeated-lemmas --files                  pairs of files that repeat each other: one parametrised module may replace both
+  repeated-lemmas --library agda-number-theory --limit 40
+
+SAME     equal statements, whatever the names of the lemmas and variables: keep one proof.
+GENERAL  statements that differ in some constants, with alike proofs: prove one lemma for all of them.
+Lemmas defined as another lemma are left out. Whether one module may import the other is not checked:
+edit, then check the module and its clients with agda-check.sh. Takes about 20 s, no Agda slot.
+"""
+import argparse, collections, difflib, functools, glob, json, os, re, subprocess, sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+RESEARCH = os.path.dirname(ROOT)
+FOREIGN = {'agda-builtins', 'agda-unimath', 'agda-categories', 'TypeTopology', 'agda-algebras', 'cubical'}
+SKIP = {'agda-lattice-commitments', 'agda-hqc'}          # applications: not refactored
+
+def foreign(lib): return lib in FOREIGN or lib.startswith(('standard-library', 'agda-stdlib'))
+
+def folder(lib):
+    if lib.startswith('standard-library'): return os.path.expanduser('~/agda-stdlib/src')
+    return f"{RESEARCH}/{'atg-sq-integrate' if lib == 'agda-tensor-geometry' else lib}/src"
+
+@functools.cache
+def source(lib, module):
+    parts = module.split('.')
+    for n in range(len(parts), 0, -1):                   # the last names may be modules inside the file
+        path = f"{folder(lib)}/{'/'.join(parts[:n])}.agda"
+        if os.path.exists(path):
+            text = open(path, encoding='utf-8').read()
+            return path, re.sub(r'\{-.*?-\}', lambda m: '\n' * m[0].count('\n'), text, flags=re.S).split('\n')
+    return None, []
+
+@functools.cache
+def proof(lib, module, name, position):
+    """(path, line, clauses) of the declaration nearest to the indexed position."""
+    path, lines = source(lib, module)
+    sig = re.compile(r'^\s*(?:[^\s:(){}]+\s+)*' + re.escape(name) + r'\s+(?:[^\s:(){}]+\s+)*:(?:\s|$)')
+    found = [i for i, l in enumerate(lines) if name in l and sig.match(l)]
+    if not found: return path, 0, []
+    offset, best = 0, None
+    starts = [0]
+    for l in lines: starts.append(starts[-1] + len(l) + 1)
+    i = min(found, key=lambda i: abs(starts[i] - position))
+    indent = len(lines[i]) - len(lines[i].lstrip())
+    clauses, inside = [], False
+    pieces = [p for p in name.split('_') if p]
+    for l in lines[i + 1:]:
+        if not l.strip() or l.lstrip().startswith('--'): continue
+        depth = len(l) - len(l.lstrip())
+        if depth < indent: break
+        if depth == indent:
+            head = l.split(' = ')[0]
+            if not (l.lstrip().startswith('...') or all(p in head for p in pieces)) or re.search(r'\s:\s', head.split('(')[0]): break
+            inside = True
+        if inside: clauses.append(re.sub(r'\s--\s.*', '', l))
+    return path, i + 1, clauses
+
+def tokens(clauses, renaming):
+    text = ' '.join(clauses)
+    return [renaming.get(t, renaming.get(t.split('.')[-1], t)) for t in re.findall(r'[^\s(){};]+', text)]
+
+def alias(clauses):
+    """One clause that only applies another lemma to variables."""
+    if len(clauses) > 2: return False
+    body = ' '.join(clauses).split(' = ', 1)[-1]
+    return len(re.findall(r'[^\s(){}]+', body)) <= 6 and not re.search(r'\b(refl|cong|trans|sym)\b|λ', body)
+
+def similar(a, b):
+    m = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    return m.ratio() if m.quick_ratio() > .5 else 0.
+
+def base(module): return re.sub(r'^Math\.', '', module)
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('module', nargs='*'); ap.add_argument('--library'); ap.add_argument('--limit', type=int, default=15)
+    ap.add_argument('--size', type=int, default=12, help='leave out smaller statements (default 12)')
+    ap.add_argument('--alike', type=float, default=.7, help='least similarity of the proofs for GENERAL (default 0.7)')
+    ap.add_argument('--files', action='store_true'); ap.add_argument('--json', action='store_true')
+    a = ap.parse_args()
+    targets = {re.sub(r'^.*?src/', '', m).removesuffix('.agda').replace('/', '.') for m in a.module}
+    aegle = os.environ.get('REPEATS_CMD') or f'{ROOT}/tools/aegle-local repeats {a.size}'
+    run = subprocess.run(aegle, shell=True, stdout=subprocess.PIPE, text=True)
+    if run.returncode: sys.exit(run.returncode)
+    hit = lambda m: not targets or any(m['module'] == t or m['module'].startswith(t + '.') for t in targets)
+    results = []
+    for line in run.stdout.splitlines():
+        group = json.loads(line); members = []
+        for m in group['members']:
+            if m['library'] in SKIP or 'Example' in m['module']: continue
+            m['foreign'] = foreign(m['library']) or m['module'].startswith('Math.')
+            members.append(m)
+        if not any(not m['foreign'] and hit(m) for m in members) or len(members) > 400: continue
+        for m in members:
+            m['path'], m['line'], m['clauses'] = proof(m['library'], m['module'], m['name'], m['position'])
+            m['alias'] = alias(m['clauses'])
+        # one member for each module path: agda-math mirrors modules of the other libraries
+        seen = {}
+        for m in sorted(members, key=lambda m: (m['module'].startswith('Math.'), not foreign(m['library']), m['library'] == 'agda-tensor-geometry')):
+            seen.setdefault((base(m['module']), m['name']), m)
+        members = list(seen.values())
+        if a.library: hits = [m for m in members if m['library'] == a.library and hit(m)]
+        else: hits = [m for m in members if hit(m)]
+        if not hits: continue
+        equal = collections.defaultdict(list)
+        for m in members: equal[tuple(m['vary'])].append(m)
+        for same in equal.values():
+            if not group['theorem']:                     # functions of one type: only those with equal definitions
+                same = [m for m in same if m['clauses']]
+                if len(same) < 2: continue
+                own = [tokens(m['clauses'], {m['name']: '#'}) for m in same]
+                same = max(([m for m, t in zip(same, own) if t == u] for u in own), key=len)
+            add(results, 'SAME', group, same, hits, 1.)
+        # one proof of each instance; alike after replacing the differing constants
+        instances = [min(ms, key=lambda m: (m['alias'], m['foreign'])) for ms in equal.values()]
+        instances = [m for m in instances if m['clauses'] and not m['alias']]
+        if not 2 <= len(instances) <= 60: continue
+        for m in instances:
+            renaming = {c.split('.')[-1]: f'#{i}' for i, c in enumerate(m['vary'])}; renaming[m['name']] = '#'
+            m['tokens'] = tokens(m['clauses'], renaming)
+        while instances:
+            first = max(instances, key=lambda m: len(m['clauses']))
+            scores = [(similar(first['tokens'], m['tokens']) if m is not first else 1., m) for m in instances]
+            alike = [(s, m) for s, m in scores if s >= a.alike]
+            if len(alike) > 1: add(results, 'GENERAL', group, [m for _, m in alike], hits, min(s for s, _ in alike))
+            instances = [m for m in instances if not any(m is x for _, x in alike)]
+    results.sort(key=lambda r: (-r['saves'], -r['size']))
+    if a.files:
+        pairs = collections.defaultdict(list)
+        for r in results:
+            files = {}
+            for m in r['members']:
+                if m['path'] and (m['path'] not in files or m['lines'] > files[m['path']]['lines']): files[m['path']] = m
+            names = sorted(files)
+            for i, x in enumerate(names):
+                for y in names[i + 1:]:
+                    if not (files[x]['foreign'] and files[y]['foreign']): pairs[x, y].append((min(files[x]['lines'], files[y]['lines']), files[x]['name']))
+        ranked = sorted(((sum(n for n, _ in v), k, v) for k, v in pairs.items() if len(v) > 1), reverse=True)
+        for n, (x, y), v in ranked[:a.limit]:
+            print(f"\n{n} proof lines, {len(v)} lemmas\n  {x.replace(RESEARCH + '/', '')}\n  {y.replace(RESEARCH + '/', '')}\n  " + ', '.join(m for _, m in sorted(v, reverse=True)[:10]))
+        print(f"\n{min(a.limit, len(ranked))} of {len(ranked)} pairs of files", file=sys.stderr); return
+    shown = results[:a.limit]
+    if a.json: print(json.dumps(shown, ensure_ascii=False)); return
+    for r in shown:
+        note = '' if r['kind'] == 'SAME' else f", proofs {r['alike']:.0%} alike"
+        print(f"\n{r['kind']}  about {r['saves']} proof lines in {len(r['members'])} places{note}")
+        for m in r['members'][:12]:
+            where = f"{m['path'].replace(RESEARCH + '/', '')}:{m['line']}" if m['line'] else f"{m['library']} {m['module']}"
+            print(f"  {m['name']}  {where}  ({m['lines']} lines{', induction' if m['induction'] else ''})"
+                  + (f"  [{', '.join(c.split('.')[-1] for c in m['vary'])}]" if r['kind'] == 'GENERAL' else ''))
+        if len(r['members']) > 12: print(f"  … {len(r['members']) - 12} more")
+    print(f"\n{len(shown)} of {len(results)} candidates, about {sum(r['saves'] for r in results)} proof lines in all", file=sys.stderr)
+
+def add(results, kind, group, members, hits, alike):
+    real = [m for m in members if not m['alias'] and (m['clauses'] or m['foreign'])]
+    if len(real) < 2 or not any(m is h for m in real for h in hits): return
+    if len({(m['module'], m['name']) for m in real}) < 2: return
+    out = [{**{k: m[k] for k in ('library', 'module', 'name', 'path', 'line', 'vary', 'foreign')}, 'lines': len(m['clauses']),
+            'induction': any(re.search(r'(?:=|\s|\()' + re.escape(m['name']) + r'(?:\s|\)|$)', c.split(' = ', 1)[-1]) for c in m['clauses'] if ' = ' in c)}
+           for m in real]
+    out.sort(key=lambda m: (not m['foreign'], m['library'] == 'agda-tensor-geometry', m['module']))
+    own = [m['lines'] for m in out if not m['foreign']]
+    if not own: return
+    # a library version replaces all of ours; otherwise one of ours stays. A use costs one line.
+    keep = 0 if any(m['foreign'] for m in out) else max(own)
+    saves = sum(own) - keep - (len(own) - (keep > 0))
+    if saves > 0: results.append({'kind': kind, 'saves': saves, 'size': group['size'], 'alike': round(alike, 2), 'members': out})
+
+if __name__ == '__main__': main()

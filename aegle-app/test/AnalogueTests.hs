@@ -2,6 +2,7 @@
 module AnalogueTests (analogueTests) where
 
 import Aegle.Cli.Analogues
+import Aegle.Cli.Repeats (canonical, isTheorem)
 import Aegle.Core.Name
 import Aegle.Core.Term
 import Aegle.Prelude
@@ -33,6 +34,15 @@ analogueTests =
           c = statement "M" "x" (Pi "x" (constant "ℕ") (App (constant "ℕ") (Var 0)))
       a.shape @?= b.shape
       assertBool "a repeated constant is part of the shape" (a.shape /= c.shape)
+  , testCase "a statement does not depend on the direction of its equation or the names of variables" $ do
+      let equal x t u = Pi x (constant "ℕ") (App (App (App (constant "_≡_") (constant "ℕ")) t) u)
+          double = App (constant "double") (Var 0)
+      canonical (equal "x" (Var 0) double) @?= canonical (equal "y" double (Var 0))
+      assertBool "the sides are not forgotten" (canonical (equal "x" (Var 0) double) /= canonical (equal "x" double double))
+  , testCase "functions are not theorems" $ do
+      assertBool "x ≤ x" (isTheorem (Pi "x" (constant "ℕ") (App (App (constant "_≤_") (Var 0)) (Var 0))))
+      assertBool "ℕ → ℕ" (not (isTheorem (Pi "x" (constant "ℕ") (constant "ℕ"))))
+      assertBool "Fin n" (not (isTheorem (Pi "n" (constant "ℕ") (App (constant "Fin") (Var 0)))))
   ]
   where
     theory m op carrier = map \(x, law) -> statement m x (law (\s t -> App (App (constant op) s) t) (constant carrier))

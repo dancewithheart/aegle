@@ -65,6 +65,7 @@ library
       Aegle.Cli.LogFiles
       Aegle.Cli.Names
       Aegle.Cli.Outline
+      Aegle.Cli.Repeats
       Aegle.Cli.Outline.Parser
       Aegle.Cli.Scan
       Aegle.Cli.Search

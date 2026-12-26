@@ -4,6 +4,7 @@ module Aegle.Cli (main) where
 
 import Aegle.Cli.Add qualified as Add
 import Aegle.Cli.Analogues qualified as Analogues
+import Aegle.Cli.Repeats qualified as Repeats
 import Aegle.Cli.Apply qualified as Apply
 import Aegle.Cli.Export qualified as Export
 import Aegle.Cli.Find qualified as Find
@@ -37,6 +38,7 @@ data Command
   | Import Import.Command
   | Outline Outline.Command
   | Analogues Analogues.Command
+  | Repeats Repeats.Command
   | Shapes Shapes.Command
   | Apply Apply.Command
   | Deps Search.Lookup
@@ -59,6 +61,7 @@ instance HasParser Command where
         importCommand,
         outline,
         analogues,
+        repeatsCommand,
         shapesCommand,
         apply,
         command "deps" "List the constants that the statement of a declaration mentions" (Deps <$> nameQuery),
@@ -134,6 +137,11 @@ instance HasParser Command where
         target <- optional $ argSetting "MODULE" "For example: Algebra.RationalUltrametric; without it, the best pairs of all modules" str
         output <- outputSettings
         pure $ Analogues Analogues.Command {..}
+
+      repeatsCommand = command "repeats" "Groups of lemmas with equal statements up to renaming, as JSON; tools/repeated-lemmas ranks them" do
+        connSetting <- connectionSetting
+        minSize <- fromMaybe 12 <$> optional (argSetting "SIZE" "Leave out smaller statements; default 12" auto)
+        pure $ Repeats Repeats.Command {..}
 
       shapesCommand = command "shapes" "Recognise the laws of an operation: homomorphism, unit, map composition, exchange of sums; without a MODULE, operations that have the laws of a fold" do
         connSetting <- connectionSetting
@@ -228,6 +236,7 @@ main = do
     Outline cmd -> Outline.outline cmd
     Apply cmd -> Apply.apply cmd
     Analogues cmd -> Analogues.analogues cmd
+    Repeats cmd -> Repeats.repeats cmd
     Shapes cmd -> Shapes.shapes cmd
     Deps cmd -> Search.dependencies cmd
     Uses cmd -> Search.uses cmd
