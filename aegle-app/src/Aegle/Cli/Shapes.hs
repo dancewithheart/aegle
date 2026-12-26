@@ -26,6 +26,7 @@ import Aegle.Prelude hiding ((.=))
 import Data.Aeson ((.=))
 import Data.Aeson qualified as JSON
 import Data.ByteString.Lazy.Char8 qualified as BL
+import Data.List (zip4)
 import Data.List.NonEmpty qualified as NE
 import Data.Map.Strict qualified as M
 import Data.Set qualified as S
@@ -180,11 +181,73 @@ recognise statement = case spine conclusion of
               x == x' && sameHead m m' && sameHead m m'',
               Just (False, _, op) <- [combines k g f]
           ],
-          [ shape "map composition" (Just m) []
-            | App (App m g) (App (App m' f) x) <- [l],
-              App (App m'' k) x' <- [r],
-              x == x' && sameHead m m' && sameHead m m'',
-              under k == etaApp (weakenBy 1 g) `after` etaApp (weakenBy 1 f)
+          -- M g (M f x) = M (f then g) x. The transformations f and g may have
+          -- several components, and x may be any argument of M. The law is
+          -- the same for every kind of map; "then" says which kind it is.
+          [ shape name (Just m) []
+            | (m, gs) <- [spine l],
+              (m', cs) <- [spine r],
+              m == m' && isOpaque m && length gs == length cs,
+              (i, inner) <- zip [0 ..] gs,
+              (m'', fs) <- [spine inner],
+              m == m'' && length fs == length gs && fs !! i == cs !! i,
+              Just parts <- [traverse (component added m i gs) [z | z@(j, _, _, _) <- zip4 [0 ..] gs fs cs, j /= i]],
+              Just name <- [mapName (catMaybes parts)]
+          ],
+          -- h (M f x) = M' f (h x) for different M and M'
+          [ shape "naturality" (Just h) [k, k']
+            | App h inner <- [l],
+              (k, as@(_ : _ : _)) <- [spine inner],
+              (k', bs@(_ : _ : _)) <- [spine r],
+              isOpaque k && isOpaque k' && k /= k',
+              App h' x <- [last' bs],
+              x == last' as && sameHead h h',
+              let f = last' (init as),
+              f == last' (init bs) && isFunction added f
+          ],
+          -- bind (pure a) f = f a
+          [ shape "bind left identity" (Just m) [e]
+            | App f a <- [r],
+              isVar f,
+              (m, args) <- [spine l],
+              isOpaque m && f `elem` args,
+              App e a' <- args,
+              a == a' && isJust (headName e)
+          ],
+          -- join (map join x) = join (join x) and join (map pure x) = x
+          [ shape "join associativity" (Just j) [m]
+            | App j (App (App m j') x) <- [l],
+              App j1 (App j2 x') <- [r],
+              x == x' && all (sameHead j) [j', j1, j2],
+              all (all (\t -> t == U || fromParameters ps t || isVar t && closed ps t) . snd . spine) [j, j', j1, j2]
+          ],
+          -- the laws of a lens; get and put may take further arguments
+          [ shape "lens get-put" (Just g) [p]
+            | (g, args) <- [spine l],
+              isOpaque g,
+              inner <- args,
+              (p, vs) <- [spine inner],
+              isOpaque p && g /= p && isVar r && r `elem` vs && not (closed ps r),
+              any (\v -> v /= r && isVar v && not (closed ps v)) vs,
+              length args > 1 || last' vs /= r
+          ],
+          [ shape "lens put-get" (Just p) [g]
+            | isVar r && not (closed ps r),
+              (p, args) <- [spine l],
+              isOpaque p && r `elem` args,
+              inner <- args,
+              (g, vs) <- [spine inner],
+              isOpaque g && g /= p && r `elem` vs
+          ],
+          [ shape "lens put-put" (Just p) []
+            | (p, as) <- [spine l],
+              (p', cs) <- [spine r],
+              isOpaque p && p == p' && length as == length cs,
+              (i, inner) <- zip [0 ..] as,
+              (p'', bs) <- [spine inner],
+              p == p'' && length bs == length as && bs !! i == cs !! i,
+              let others xs = [x | (j, x) <- zip [0 :: Int ..] xs, j /= i],
+              others as == others cs && others as /= others bs
           ],
           [shape "map identity" (Just m) [] | App (App m (Lam _ (Var 0))) x <- [l], x == r],
           [ shape "identity element" (Just op) [e]
@@ -212,6 +275,37 @@ recognise statement = case spine conclusion of
           [shape "idempotence" (Just op) [] | App (App op x) y <- [l], x == y && x == r && not (closed ps x)],
           [shape "idempotence" (Just h) [] | App h (App h' x) <- [l], App h'' x' <- [r], h == h' && h == h'' && x == x' && not (closed ps x)]
         ]
+
+    -- How a component of the composite comes from the components g and f:
+    -- unchanged (a type), or by composition in one of three ways.
+    component added m i gs (j, g, f, c)
+      | all (isFunction added) [f, g] && covariant = Just (Just '+')
+      | all (isFunction added) [f, g] && contravariant = Just (Just '-')
+      | all (isFunction added) [f, g] && kleisli = Just (Just 'K')
+      | c == g || c == f = Just Nothing
+      | otherwise = Nothing
+      where
+        covariant = under c == etaApp (weakenBy 1 g) `after` etaApp (weakenBy 1 f)
+        contravariant = under c == etaApp (weakenBy 1 f) `after` etaApp (weakenBy 1 g)
+        kleisli = case spine (under c) of
+          (m', as) -> m' == m && length as == length gs && as !! j == weakenBy 1 g && as !! i == etaApp (weakenBy 1 f)
+
+    mapName = \case
+      "+" -> Just "map composition"
+      "-" -> Just "contramap composition"
+      "K" -> Just "bind associativity"
+      "++" -> Just "bimap composition"
+      "-+" -> Just "dimap composition"
+      "" -> Nothing
+      vs -> Just ("map composition (" <> T.intersperse ',' (T.pack vs) <> ")")
+
+    isOpaque = \case Opaque _ -> True; _ -> False
+
+    -- a function: a variable whose type is a function type, or λ
+    isFunction added = \case
+      Lam _ _ -> True
+      Var (Index i) | i >= added, Pi {} : _ <- drop (i - added) hypotheses -> True
+      _ -> False
 
     closed ps x = freeVars x `S.isSubsetOf` ps
 

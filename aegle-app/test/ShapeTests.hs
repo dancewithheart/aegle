@@ -22,6 +22,17 @@ shapeTests =
     law "splitting" [fn, a, a] (App (App (c "S") (x + y)) f3 === (App (App (c "S") x) f3 + App (App (c "S") y) (lam (App (Var 3) (app2 "+" (Var 2) i))))),
     law "splitting" [fn] (sum' y === (sum' (lam (App (Var 1) (App (c "left") i))) + sum' (lam (App (Var 1) (App (c "right") i))))),
     law "map composition" [a, fn, fn] (m (Var 0) (m (Var 1) (Var 2)) === m (lam (App (Var 1) (App (Var 2) i))) (Var 2)),
+    law "contramap composition" [fn, fn, a] (m (Var 2) (m (Var 1) (Var 0)) === m (lam (App (Var 2) (App (Var 3) i))) (Var 0)),
+    law "bimap composition" [fn, fn, fn, fn, a] (m2 (Var 4) (Var 3) (m2 (Var 2) (Var 1) (Var 0)) === m2 (lam (App (Var 5) (App (Var 3) i))) (lam (App (Var 4) (App (Var 2) i))) (Var 0)),
+    law "dimap composition" [fn, fn, fn, fn, a] (m2 (Var 4) (Var 3) (m2 (Var 2) (Var 1) (Var 0)) === m2 (lam (App (Var 3) (App (Var 5) i))) (lam (App (Var 4) (App (Var 2) i))) (Var 0)),
+    some' "bind associativity" [fn, fn, a] (m (Var 2) (m (Var 1) (Var 0)) === m (lam (m (Var 3) (App (Var 2) i))) (Var 0)),
+    law "bind left identity" [fn, a] (m (Var 1) (App (c "pure") (Var 0)) === App (Var 1) (Var 0)),
+    law "naturality" [fn, a] (h (m (Var 1) (Var 0)) === App (App (c "M'") (Var 1)) (h (Var 0))),
+    law "join associativity" [a] (h (m (c "h") y) === h (h y)),
+    some' "lens get-put" [a, a] (app2 "get" (Var 1) (put (Var 1) (Var 0) y') === y'),
+    some' "lens put-get" [a, a] (put (Var 1) (app2 "get" (Var 1) (Var 0)) (Var 0) === y),
+    law "lens put-put" [a, a, a, a] (put (Var 3) (Var 2) (put (Var 3) (Var 1) (Var 0)) === put (Var 3) (Var 2) (Var 0)),
+    none "maps composed in the wrong way" [fn, fn, fn, a] (m (Var 3) (m (Var 2) (Var 0)) === m (lam (App (Var 2) (App (Var 3) i))) (Var 0)),
     law "map identity" [a] (m (lam i) y === y),
     law "congruence" [a, a, x' "\8776" 1 0] (App (App (c "\8776") (h (Var 2))) (h (Var 1))),
     law "pointwise congruence" [fn, fn, Pi "i" a (App (App (c "\8776") (App (Var 2) i)) (App (Var 1) i))] (App (App (c "\8776") (sum' (Var 2))) (sum' (Var 1))),
@@ -40,6 +51,7 @@ shapeTests =
   ]
   where
     law expected binders t = testCase (T.unpack expected) $ map (.law) (recognise (pis binders t)) @?= [expected]
+    some' expected binders t = testCase (T.unpack expected) $ assertBool "not found" (expected `elem` map (.law) (recognise (pis binders t)))
     none title binders t = testCase title $ map (.law) (recognise (pis binders t)) @?= []
     pis binders t = foldr (Pi "x") t binders
     (x, y, i, f3) = (Var 1, Var 0, Var 0, Var 2)
@@ -53,6 +65,8 @@ shapeTests =
     h = App (c "h")
     k = App (c "k")
     m f = App (App (c "M") f)
+    m2 f g = App (App (App (c "M") f) g)
+    put i' v s' = App (App (App (c "put") i') v) s'
     sum' = App (c "sum")
     app2 o s = App (App (c o) s)
     x' o j l = App (App (c o) (Var j)) (Var l)
