@@ -22,7 +22,7 @@ def foreign(lib): return lib in FOREIGN or lib.startswith(('standard-library', '
 
 def folder(lib):
     if lib.startswith('standard-library'): return os.path.expanduser('~/agda-stdlib/src')
-    return f"{RESEARCH}/{'atg-sq-integrate' if lib == 'agda-tensor-geometry' else lib}/src"
+    return f"{RESEARCH}/{lib}/src"
 
 @functools.cache
 def source(lib, module):

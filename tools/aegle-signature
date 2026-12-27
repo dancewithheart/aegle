@@ -35,7 +35,7 @@ def library(name):
     """The .agda-lib of a library: around the working directory, then develop of ATG, then a checkout of that name."""
     near = [l for d in [Path.cwd(), *Path.cwd().parents] for l in d.glob("*.agda-lib")]
     known = [Path(l.strip()) for l in (Path.home() / ".agda/libraries").read_text().splitlines() if l.strip().endswith(".agda-lib")]
-    far = [l for d in ("atg-sq-integrate", name) for l in (RESEARCH / d).glob("*.agda-lib")]
+    far = [l for d in ("agda-tensor-geometry", name) for l in (RESEARCH / d).glob("*.agda-lib")]
     return next((l for l in near + far + known if l.exists() and re.sub(r"-\d[\d.]*$", "", (field(l, "name") or [""])[0]) == re.sub(r"-\d[\d.]*$", "", name)), None)
 
 

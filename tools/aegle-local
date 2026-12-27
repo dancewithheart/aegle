@@ -15,7 +15,7 @@ export aegle_app_datadir="$root/aegle-app" aegle_postgres_datadir="$root/aegle-p
 if [[ -z ${AEGLE_SOURCES+set} ]]; then
   here=$(git rev-parse --show-toplevel 2>/dev/null || true)
   AEGLE_SOURCES=
-  for dir in ${here:+"$here/src"} "$root"/../atg-sq-integrate/src "$root"/../atg-*/src "$root"/../agda-*/src; do
+  for dir in ${here:+"$here/src"} "$root"/../agda-tensor-geometry/src "$root"/../atg-*/src "$root"/../agda-*/src; do
     [[ -d $dir ]] && AEGLE_SOURCES+=${AEGLE_SOURCES:+:}$(realpath "$dir")
   done
   export AEGLE_SOURCES
