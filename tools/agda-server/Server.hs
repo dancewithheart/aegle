@@ -5,6 +5,7 @@
 module Main (main) where
 
 import Control.Concurrent (forkIO)
+import Control.Exception (SomeException, displayException, try)
 import Control.Monad
 import Control.Monad.Except (catchError)
 import Control.Monad.IO.Class
@@ -39,12 +40,16 @@ check opts file = do
   setDecodedModules loaded
   Imp.raiseNonFatalErrors =<< Imp.typeCheckMain Imp.TypeCheck src
 
+-- A bad request must not stop the server.
+survive :: IO () -> IO ()
+survive act = try act >>= either (\ e -> putStrLn ("request failed: " ++ displayException (e :: SomeException)) >> hFlush stdout) pure
+
 -- Write a file so that a reader never sees it incomplete.
 publish :: FilePath -> String -> IO ()
 publish f s = writeFile (f ++ ".tmp") (s ++ "\n") >> renameFile (f ++ ".tmp") f
 
 serve :: CommandLineOptions -> FilePath -> FilePath -> TCM ()
-serve opts out file = TCM \ ref env -> do
+serve opts out file = TCM \ ref env -> survive do
   pid <- forkProcess do
     fd <- openFd out WriteOnly defaultFileFlags { creat = Just 0o644, trunc = True }
     _ <- dupTo fd stdOutput
