@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Find proofs about finite sums that take the same steps. Reads the sources; needs no index and no Agda run.
+
+  sum-patterns               step sequences that occur in several modules, most promising first
+  sum-patterns TEXT          only sequences with a proof in a module whose name contains TEXT
+  sum-patterns --steps S     only sequences that contain S, e.g. --steps "swap swap"
+
+Each proof is read as the list of sum laws that it uses, in order:
+
+  swap    Σ_i Σ_j = Σ_j Σ_i          factor  c · Σ f = Σ c · f, on either side
+  point   Σ_k [k = i] · f k = f i    split   Σ (f + g) = Σ f + Σ g
+  blocks  a sum over m + n or m · n  permute reindexing by a bijection
+
+Example: "swap swap factor factor" in two modules often means Σ_i Σ_j Σ_k a i k · b j k = Σ_k (Σ_i a i k)(Σ_j b j k),
+which is `Probability.FibreSum.product-table`. Equal steps do not mean equal theorems: read the proofs.
+Steps hidden in a lemma that the proof calls are not seen.
+"""
+import argparse, collections, pathlib, re
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SKIP = {'agda-math', 'agda-unimath', 'agda-categories', 'agda-algebras', 'agda-builtins', 'agda-hott', 'agda-hqc',
+        'agda-lattice-commitments', 'agda-smallwood', 'agda-sumcheck', 'agda-hash-signatures'}
+STEPS = {'swap': '∑-comm sum-comm total-swap sum-swap sumFin-comm',
+         'factor': '*-distribˡ-sum *-distribʳ-sum total-scale total-scaleʳ sum-scale sum-scaleʳ qsum-scale',
+         'point': 'point pointˡ pointʳ delta-left delta-right one-hit point-total sum-point',
+         'split': '∑-distrib-+ total-+ sum-add',
+         'blocks': 'sum-combine sum-↑ sum-* sum-+ sum-⊗',
+         'permute': 'sum-permute'}
+STEP = {name: step for step, names in STEPS.items() for name in names.split()}
+TOKEN = re.compile(r'[^\s(){};]+')
+
+def code(text):
+    text = re.sub(r'\{-.*?-\}', lambda m: '\n' * m[0].count('\n'), text, flags=re.S)
+    return [re.sub(r'(^|(?<=[\s(){}]))--.*', '', l) for l in text.split('\n')]
+
+def proofs(path):
+    """(name, line, steps) for each signature with the clauses below it, up to the next signature at its level or above."""
+    open_ = []
+    for number, line in enumerate(code(path.read_text()), 1):
+        if not line.strip() or re.match(r'\s*(open|import|using|renaming|hiding|module)\b', line): continue
+        indent = len(line) - len(line.lstrip())
+        if (m := re.match(r'\s*([^\s(){};]+(?:\s+[^\s(){};]+)*)\s+:\s', line)) and '=' not in m[1].split():
+            while open_ and open_[-1][0] >= indent: yield open_.pop()[1:]
+            open_.append((indent, m[1].split()[0], number, []))
+        elif open_:
+            open_[-1][3].extend(STEP[t] for t in (t.split('.')[-1] for t in TOKEN.findall(line)) if t in STEP)
+    while open_: yield open_.pop()[1:]
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('text', nargs='?', default=''); p.add_argument('--steps', default=''); p.add_argument('--limit', type=int, default=25)
+    a = p.parse_args()
+    groups = collections.defaultdict(list)
+    for src in sorted(ROOT.glob('agda-*/src')):
+        if src.parent.name in SKIP or src.parent.name.endswith(('-backup', '-litf')): continue
+        for path in src.rglob('*.agda'):
+            module = '.'.join(path.relative_to(src).with_suffix('').parts)
+            for name, line, steps in proofs(path):
+                if len(steps) > 1: groups[tuple(steps)].append((src.parent.name, module, name, line))
+    found = [(steps, g) for steps, g in groups.items() if len({m for _, m, *_ in g}) > 1 and len(set(steps)) > 1
+             and a.steps in ' '.join(steps) and any(a.text in m for _, m, *_ in g)]
+    # Long sequences are unlikely to agree by accident.
+    found.sort(key=lambda x: (-len(x[0]) * len(set(x[0])), -len(x[1]), x[0]))
+    for steps, g in found[:a.limit]:
+        print(f"{' '.join(steps)}   ({len(g)} proofs)")
+        for library, module, name, line in sorted(g): print(f'  {library} {module}:{line} {name}')
+        print()
+
+if __name__ == '__main__': main()
