@@ -9,8 +9,8 @@
 # mention the same constants, not counting constants that their own module defines. So the names of local
 # definitions, the order of arguments and the direction of an equation do not matter; `repeated-lemmas`
 # needs equal statements. A match is a hint, not a proof: read both files.
-# Known false hits: modules re-exported with `open import … public`, and general/special pairs that
-# already share their proof.
+# Imported and re-exported declarations are left out. Known false hits: general/special pairs that already
+# share their proof.
 # Score: rare constants count more, and a match shared by many modules counts less.
 set -euo pipefail
 root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -22,7 +22,7 @@ psql "$DATABASE_URL" -XqAt -v view=$view -v text="${1-}" -v n="${2:-25}" <<'SQL'
 set statement_timeout = '100s'; set work_mem = '256MB'; set jit = off;
 create temp table d as
   select id, split_part(source_module, ';', 1) lib, split_part(source_module, ';', 2) m,
-    substring(canonical_name, '[^.]*$') name, position, arity, coalesce(regexp_replace(result_head_top, '^.*;', ''), '') head, constants
+    substring(canonical_name, '[^.]*$') name, module_name, arity, coalesce(regexp_replace(result_head_top, '^.*;', ''), '') head, constants
   from library_items
   where copy_of is null and kind = 'Function' and constants is not null and source_module is not null
     and split_part(source_module, ';', 1) like 'agda-%'
@@ -32,8 +32,8 @@ create temp table d as
 create temp table files (file text);
 \copy files from '/dev/fd/3'
 delete from d where lib || ';' || m not in (select file from files);
--- An instantiated module puts all its declarations at one position: not written by hand.
-delete from d using (select m, position from d group by 1, 2 having count(*) > 3) x where d.m = x.m and d.position = x.position;
+-- Keep a declaration only where it is written, not where `open import ... public` or a module application repeats it.
+delete from d where not (module_name = m or starts_with(module_name, m || '.') and lib || ';' || module_name not in (select file from files));
 create temp table f as
   select d.*, (select array_agg(c order by c) from unnest(constants) c where not starts_with(c, d.m || '.')) k from d;
 delete from f where k is null or cardinality(k) < 4;
