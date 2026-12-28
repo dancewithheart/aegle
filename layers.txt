@@ -94,7 +94,7 @@
 3 ordered-numbers   tensor-geometry     Arithmetic.ProductCarrier
 3 ordered-numbers   tensor-geometry     Arithmetic.RationalSquareOrder Arithmetic.OrderedDomainFraction
 3 probability       tensor-geometry     Probability.* Arithmetic.Cube* Arithmetic.GeometricSizing Arithmetic.SubsetSums Arithmetic.HypergeometricChernoff
-3 relations         tensor-geometry     Relation.* Arithmetic.ClosureInstances
+3 relations         tensor-geometry     Relation.*
 3 valuations        tensor-geometry     Arithmetic.Prime* Arithmetic.IntegerValuation Arithmetic.IntegerFermat Arithmetic.Local* Arithmetic.FinPrimeField* Arithmetic.IntegerModRing
 3 valuations        tensor-geometry     Arithmetic.ModPHom Arithmetic.IdealQuotient Arithmetic.CRTBudget Arithmetic.MinorExponent
 4 matrices          tensor-geometry     Arithmetic.Hankel* Arithmetic.CompoundTriangular Arithmetic.ExteriorSquare* Arithmetic.Triangular* Arithmetic.PluckerExchange
@@ -133,7 +133,7 @@
 8 matrix-bounds     tensor-geometry     Arithmetic.RankBudgetContradiction Arithmetic.Split* Arithmetic.Sign* Arithmetic.Operator* Arithmetic.UniformRankRatio Arithmetic.Budget*
 8 matrix-bounds     tensor-geometry     Arithmetic.SharedBlockEnergy Arithmetic.ExteriorScore
 8 slopes            tensor-geometry     Arithmetic.HN* Arithmetic.EuclideanSlope Arithmetic.IrreducibleSemistable
-8 submodularity     tensor-geometry     Arithmetic.Valuated* Optimize.* Arithmetic.Layer* Arithmetic.WeightedBasis* Arithmetic.DiminishingFromPair
+8 submodularity     tensor-geometry     Arithmetic.Valuated* Optimize.* Arithmetic.Layer* Arithmetic.WeightedBasis*
 8 tableaux          tensor-geometry     Arithmetic.Column* Arithmetic.GrowthPath* Arithmetic.Skew* Arithmetic.Aitken* Arithmetic.SYT* Arithmetic.Rectang* Arithmetic.Tableau*
 8 tableaux          tensor-geometry     Arithmetic.Content* Arithmetic.BeltRelation Arithmetic.Straighten* Arithmetic.RowDescent Arithmetic.SortedListLexSmaller Arithmetic.LatticeWord
 8 tableaux          tensor-geometry     Arithmetic.PrefixLaw Arithmetic.WeightedLabelSum Arithmetic.PathCutting Arithmetic.TriangularEigenvector Arithmetic.PermWordAction
@@ -218,3 +218,43 @@
 7 smith-form        module-theory       Matrix.DeterminantDivisibility
 8 module-theory     module-theory       Algebra.* Matrix.BorderedMinor
 8 slopes            module-theory       HN.* Stuhler.*
+
+# Corrected on 28 December 2026: the subject of the statement, not of the module that uses it
+1 finite-sums       module-theory       Algebra.FoldMap Algebra.InterleavedSums
+8 convex-geometry   tensor-geometry     Arithmetic.CrossingEnds Arithmetic.DiminishingFromPair Arithmetic.TriangleExit Arithmetic.ClosureInstances
+8 convex-geometry   tensor-geometry     Arithmetic.CubeSlicing Arithmetic.CubeNormRatio Arithmetic.CubePerturb Arithmetic.CubeRestrict # affine forms on the cube
+8 tensors           tensor-geometry     Arithmetic.CroftonRankAdapter
+9 restriction       tensor-geometry     Arithmetic.ListMapDegeneration
+
+# Moved to agda-convex-geometry on 28 December 2026
+2 inequalities      convex-geometry     Arithmetic.BernoulliInequality Arithmetic.CutLagrange Arithmetic.DiscreteChord Arithmetic.LinearOverhead
+2 inequalities      convex-geometry     Arithmetic.PlacementMotion
+3 ordered-numbers   convex-geometry     Arithmetic.AbsSecondDifference Arithmetic.ChainSpread* Arithmetic.DirectLimit Arithmetic.FracOrderedGroup
+3 ordered-numbers   convex-geometry     Arithmetic.Halving Arithmetic.HalvingRecursion Arithmetic.LogCone* Arithmetic.NatMultiplesOrder
+3 ordered-numbers   convex-geometry     Arithmetic.NoInfinitesimals* Arithmetic.NoUniversalTower Arithmetic.OrderedAbGroup Arithmetic.OrderedDomain*
+3 ordered-numbers   convex-geometry     Arithmetic.OrderedGroup* Arithmetic.OrderedOperations Arithmetic.PositiveRationalLog Arithmetic.PrimeRadicands
+3 ordered-numbers   convex-geometry     Arithmetic.PrimeRoots Arithmetic.PrimeWeightRank Arithmetic.ProductCarrier Arithmetic.QOrder
+3 ordered-numbers   convex-geometry     Arithmetic.Quadratic* Arithmetic.Radical* Arithmetic.RatioTest Arithmetic.Rational* Arithmetic.SignSplit*
+3 ordered-numbers   convex-geometry     Arithmetic.Sqrt2* Arithmetic.Squarefree Arithmetic.WeightedSum
+3 relations         convex-geometry     Relation.*
+3 valuations        convex-geometry     Arithmetic.Prime*
+8 convex-geometry   convex-geometry     Arithmetic.A10* Arithmetic.A6to* Arithmetic.A9* Arithmetic.AffineDependence Arithmetic.Angular*
+8 convex-geometry   convex-geometry     Arithmetic.Barycentric* Arithmetic.Caratheodory Arithmetic.CauchySchwarz Arithmetic.Circle* Arithmetic.Clip*
+8 convex-geometry   convex-geometry     Arithmetic.ClosureInstances Arithmetic.ColOffHexProof Arithmetic.Collinear* Arithmetic.Convex*
+8 convex-geometry   convex-geometry     Arithmetic.Crofton* Arithmetic.CrossingEnds Arithmetic.Cut* Arithmetic.DiminishingFromPair
+8 convex-geometry   convex-geometry     Arithmetic.Directional* Arithmetic.EarClip Arithmetic.Edge* Arithmetic.Euclid* Arithmetic.FarPoint*
+8 convex-geometry   convex-geometry     Arithmetic.Farkas* Arithmetic.FiniteHullBound Arithmetic.FiniteLengthTower Arithmetic.Hexagon*
+8 convex-geometry   convex-geometry     Arithmetic.Hull* Arithmetic.Intersecting Arithmetic.L1Length Arithmetic.LInfIdentity Arithmetic.LenStr
+8 convex-geometry   convex-geometry     Arithmetic.Length* Arithmetic.LexOrder Arithmetic.LineBetween Arithmetic.List* Arithmetic.Mask*
+8 convex-geometry   convex-geometry     Arithmetic.NoFiniteAverage Arithmetic.NoLengthInTower Arithmetic.NodeGeomWidth Arithmetic.Open*
+8 convex-geometry   convex-geometry     Arithmetic.OrderedDomainLength Arithmetic.OrderedDomainStrict Arithmetic.Orientation Arithmetic.Parallel*
+8 convex-geometry   convex-geometry     Arithmetic.Path* Arithmetic.PerStep Arithmetic.Planar* Arithmetic.Point* Arithmetic.Polygon*
+8 convex-geometry   convex-geometry     Arithmetic.PriceLaws1D* Arithmetic.Projection* Arithmetic.QuadraticLength Arithmetic.RadicalLength*
+8 convex-geometry   convex-geometry     Arithmetic.RadicalStrict Arithmetic.RadicalUnion* Arithmetic.RatHullOf Arithmetic.Seam* Arithmetic.Segment*
+8 convex-geometry   convex-geometry     Arithmetic.Separation* Arithmetic.SignLinkCut Arithmetic.Splitting* Arithmetic.SubFromDiminishing
+8 convex-geometry   convex-geometry     Arithmetic.Support* Arithmetic.TriangleExit Arithmetic.Triple* Arithmetic.TwoPointConv Arithmetic.UnitChain
+8 convex-geometry   convex-geometry     Arithmetic.UnitChord Arithmetic.UnitSort Arithmetic.Upper* Arithmetic.W[A-Z]* Arithmetic.Walk*
+8 convex-geometry   convex-geometry     Arithmetic.Weighted* Arithmetic.Width* Arithmetic.Zonal* Arithmetic.Zonogon*
+9 restriction       convex-geometry     Arithmetic.Triangle*
+11 prices            convex-geometry     Arithmetic.Product*
+12 unsorted          convex-geometry     *

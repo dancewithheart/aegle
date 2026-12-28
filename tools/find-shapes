@@ -32,7 +32,7 @@ loader = importlib.machinery.SourceFileLoader('repeated_lemmas', f'{HERE}/repeat
 sys.dont_write_bytecode = True
 rl = importlib.util.module_from_spec(importlib.util.spec_from_loader('repeated_lemmas', loader)); loader.exec_module(rl)
 # the largest library, and the others; each pair of processes shares the laws
-LIBRARIES = [['agda-tensor-geometry'], ['agda-math', 'agda-linear-algebra', 'agda-module-theory', 'agda-polynomial-algebra', 'agda-probability', 'agda-finite-fourier', 'agda-qec', 'agda-coding-theory', 'agda-number-theory']]
+LIBRARIES = [['agda-tensor-geometry'], ['agda-math', 'agda-linear-algebra', 'agda-module-theory', 'agda-convex-geometry', 'agda-polynomial-algebra', 'agda-probability', 'agda-finite-fourier', 'agda-qec', 'agda-coding-theory', 'agda-number-theory']]
 short = lambda name: name.split('.')[-1]
 
 def search(job):

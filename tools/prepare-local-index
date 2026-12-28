@@ -16,7 +16,7 @@ git -C "$atg" archive "$revision" agda-tensor-geometry.agda-lib src |
 echo "$revision" > "$stage/atg-revision"
 
 libs=("$stdlib" "$workspace/agda-probability" "$workspace/agda-polynomial-algebra"
-      "$workspace/agda-number-theory" "$workspace/agda-linear-algebra" "$workspace/agda-module-theory"
+      "$workspace/agda-number-theory" "$workspace/agda-linear-algebra" "$workspace/agda-module-theory" "$workspace/agda-convex-geometry"
       "$stage/agda-tensor-geometry" "$workspace/agda-finite-fourier"
       "$workspace/agda-coding-theory")
 runghc tools/MathView.hs "$workspace/agda-math" "$stage/agda-math" "${libs[@]}"

@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Write docs/THEOREM-INDEX.md: what each module proves, and where the result comes from.
+
+usage: theorem-index [--output FILE] LIBRARY-DIRECTORY...
+
+It works for any Agda library: the source folder is the first `include` of the .agda-lib file, and
+nothing has to be type-checked or indexed. --output writes elsewhere and leaves the library untouched.
+
+A module without a row gets one, made from its first comment and the theorems that
+`aegle outline` lists: the names in the comment, or else the last ones, with their types.
+Existing rows keep their text. Examples are left out.
+
+The origin of a result is the Lean code, paper or textbook that the comments of its module cite. Links to other Agda libraries are ignored. A module without
+a citation gets an empty cell. A Lean theorem named in a comment is
+linked to its file and line, if it is in the index of `lean-statements`; without that index it is not linked. Run it again after the comments changed; other cells are not touched.
+"""
+import argparse, functools, os, re, subprocess, urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+
+AEGLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aegle-local")
+START = "# Theorem index\n\nOne row for each module: what it proves, its main theorems, and the origin of the result.\n"
+
+NOTE = ("Origin: the Lean code, paper or textbook cited in the comments of the module. A cited Lean theorem "
+        "may be a counterpart instead of the source. Empty: not recorded yet.")
+WORKS = [  # part of the URL, name shown
+    ("2612.04265", "Eto, *The Integers We Thought We Knew*"),
+    ("2612.06018", "Tomov, *Arithmetic tensor geometry and algebraic topology*"),
+    ("math/0503040", "Okounkov–Vershik, representations of symmetric groups"),
+    ("crll.1988.384.102", "Strassen, *The asymptotic spectrum of tensors*"),
+    ("1709.07851", "Christandl–Vrana–Zuiddam, *Universal points in the asymptotic spectrum of tensors*"),
+    ("2411.15789", "Christandl–Hoeberechts–Nieuwboer–Vrana–Zuiddam"),
+    ("1809.03546", "Filmus–O'Donnell–Wu, *A log-Sobolev inequality for the multislice*"),
+    ("s10623-026-01812-2", "Camps Moreno et al., *Duals of multiplicity codes*"),
+    ("0811.3997", "Maszczyk"),
+    ("1504.03661", "Fritz, *Resource convertibility and ordered commutative monoids*"),
+    ("BF02575865", "Bini, *Relations between exact and approximate bilinear algorithms*"),
+    ("toc.gs.2013.005", "Bläser, *Fast Matrix Multiplication*"),
+    ("S0002-9904-1966-11484-2", "Milnor, *Whitehead torsion*"),
+    ("LMCS-11", "Altenkirch–Chapman–Uustalu, *Monads need not be endofunctors*"),
+    ("2022/1216", "Haböck, *A summary on the FRI low degree test*"),
+    ("359168.359176", "Shamir, *How to share a secret*"),
+    ("linear.axler.net", "Axler, *Linear Algebra Done Right*"),
+    ("cvxbook", "Boyd–Vandenberghe, *Convex Optimization*"),
+    ("mathematicalanal0000apos", "Apostol, *Mathematical Analysis*"),
+]
+
+NAMED = [  # works cited without a link: pattern in the comments, word that shows it is already listed, name shown
+    (r"\bEto,", "Eto,", "Eto, *The Integers We Thought We Knew*"),
+    (r"\bTomov,", "Tomov,", "Tomov, *Arithmetic tensor geometry and algebraic topology*"),
+    (r"\bLang, \*?Algebra", "Lang", "Lang, *Algebra*"),
+    (r"\bStanley, \*?Enumerative", "Stanley", "Stanley, *Enumerative Combinatorics*"),
+]
+
+def short(path):
+    return ".".join(re.sub(r"\.lean$", "", path).split("/")[-2:])
+
+def label(url):
+    for key, name in WORKS:
+        if key in url:
+            return name
+    m = re.search(r"openai/math/blob/[0-9a-f]+/preprints/(.+?)-(?:September|October|November|December)-\d+-\d+/", url)
+    if m: return f"OpenAI, *{m[1].replace('-', ' ')}* (AI paper)"
+    m = re.search(r"github\.com/([^/]+)/([^/]+)/(?:blob|tree)/[^/]+/(\S+\.lean)", url)
+    if m: return f"Lean: {'Mathlib' if m[2] == 'mathlib4' else m[1] + '/' + m[2]}, `{short(m[3])}`"
+    m = re.search(r"mathlib4_docs/(\S+)\.html", url)
+    if m: return f"Lean: Mathlib, `{short(m[1])}`"
+    m = re.search(r"github\.com/([^/]+/[^/]+)", url)
+    if m: return m[1]
+    m = re.search(r"arxiv\.org/(?:abs|pdf)/(.+)", url)
+    if m: return "arXiv:" + m[1]
+    m = re.search(r"eprint\.iacr\.org/(\d+/\d+)", url)
+    if m: return "ePrint " + m[1]
+    m = re.search(r"doi\.org/(.+)", url)
+    if m: return "doi:" + m[1]
+    return re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
+
+def urls(text):
+    for m in re.finditer(r"https?://[^\s\]>\"`,;]+", text):
+        u = m[0].rstrip(".:")
+        while u.count(")") > u.count("("): u = u[:u.rindex(")")].rstrip(".:")
+        if u.count("(") > u.count(")"): u = u[:u.rindex("(")] if not u.startswith("https://doi") else u
+        yield u
+
+LEAN = os.environ.get("LEAN_DATABASE", "postgresql:///aegle_all?host=/var/run/postgresql")
+REPOS = [(r"\bMathlib\b", "mathlib4", "Mathlib"), (r"\bTauCeti\b", "TauCeti", "TauCeti"), (r"grh-lean", "grh-lean", "lsernau/grh-lean"),
+         (r"openai/math|\bOAI\b|OpenAI", "openai_math", "openai/math"), (r"PaperLib|formal-papers", "google-deepmind-formal-papers", "PaperLib"),
+         (r"anthropics/formal-math", "anthropics-formal-math", "anthropics/formal-math")]
+CHECKOUTS = os.path.expanduser("~/agda_research")
+TOKEN = re.compile(r"`([A-Za-z][\w.'₀-₉]*[._][\w.'₀-₉]+)`")
+known = {}                              # Lean name -> [(repository, path, line)]
+
+def paragraphs(text):
+    lines = [re.sub(r"^\s*--\s?", "", l) if re.match(r"\s*--(\s|$)", l) else "" for l in text.split("\n")]
+    return [q for q in re.split(r"\n\s*\n", "\n".join(lines)) if q.strip()]
+
+def lean_names(text):
+    """(name, repository, name shown): Lean theorems named in a paragraph that names a Lean library."""
+    for q in paragraphs(text):
+        for m in TOKEN.finditer(q):
+            before = [(k.end(), repo, shown) for pat, repo, shown in REPOS for k in re.finditer(pat, q) if k.end() <= m.start()]
+            if before and not m[1].endswith(".lean") and not re.search(rf"^\s*{re.escape(m[1])}\s*:", text, re.M):
+                yield m[1], *max(before)[1:]
+
+def look_up(names):
+    names = sorted(set(names) - known.keys())
+    if not names: return
+    known.update((n, []) for n in names)
+    values = ",".join("('" + n.replace("'", "''") + "')" for n in names)
+    sql = f"select s.name, f.repo, f.path, s.line from lean.statements s join lean.files f on f.id = s.file where s.name in (values {values})"
+    try: r = subprocess.run(["psql", LEAN, "-XAtq", "-F", "\t"], input=sql, capture_output=True, text=True)
+    except FileNotFoundError: return
+    if r.returncode: print("  Lean theorems are not linked:", r.stderr.strip().split("\n")[0]); return
+    for l in r.stdout.splitlines():
+        n, repo, path, line = l.split("\t"); known[n].append((repo, path, int(line)))
+
+@functools.cache
+def permalink_base(repo):
+    git = lambda *a: subprocess.run(["git", "-C", f"{CHECKOUTS}/{repo}", *a], capture_output=True, text=True).stdout.strip()
+    m = re.search(r"github\.com[:/](.+?)(?:\.git)?$", git("remote", "get-url", "origin"))
+    name = m and ("leanprover-community/mathlib4" if m[1].endswith("/mathlib4") else m[1])      # a fork has the same revisions
+    return m and f"https://github.com/{name}/blob/{git('rev-parse', 'HEAD')}/"
+
+def permalink(name, repo):
+    """The link, if exactly one theorem has this name and the line of the checkout still has it."""
+    places = [(p, l) for r, p, l in known.get(name, []) if r == repo]
+    if len(places) != 1 or not permalink_base(repo): return None
+    path, line = places[0]
+    committed = subprocess.run(["git", "-C", f"{CHECKOUTS}/{repo}", "show", f"HEAD:{path}"], capture_output=True, text=True).stdout.split("\n")
+    if line > len(committed) or name.split(".")[-1] not in " ".join(committed[line - 1:line + 1]): return None
+    return f"{permalink_base(repo)}{urllib.parse.quote(path)}#L{line}"
+
+def origins(path):
+    text = open(path, encoding="utf8").read()
+    text = re.sub(r"\{-(?!#)(.*?)-\}", lambda m: "\n".join("-- " + l for l in m[1].split("\n")), text, flags=re.S)
+    header = "\n".join(re.sub(r"^\s*--\s?", "", l) for l in text.split("\n") if re.match(r"\s*--(\s|$)", l))
+    found = {}
+    for u in urls(header):
+        if "verify-right/agda-" in u: continue
+        if "openai/math" in u and "/lean/" not in u and "/preprints/" not in u: continue
+        found.setdefault(label(u), u.replace("|", "%7C"))
+    exact = {}
+    for n, repo, shown in lean_names(text):
+        u = permalink(n, repo)
+        if u: exact.setdefault((shown, n), u)
+    files = {re.split(r"/blob/[^/]+/", u)[-1].split("#")[0] for u in exact.values()}
+    found = {name: u for name, u in found.items() if not (name.startswith("Lean:") and re.split(r"/(?:blob|tree)/[^/]+/", u)[-1].split("#")[0] in files)}
+    out = [f"[Lean: {shown}, `{n}`]({u})" for (shown, n), u in exact.items()]
+    out += [f"[{name}]({u})" for name, u in found.items()]
+    plain = re.sub(r"https?://\S+", "", header)
+    if not any("Mathlib" in o for o in out) and re.search(r"\bMathlib\b", plain):
+        m = re.search(r"\bMathlib/([\w/]+)\.lean", plain)
+        out.append(f"Lean: Mathlib, `{short(m[1])}`" if m else "Lean: Mathlib")
+    if not any("grh-lean" in o for o in out) and "grh-lean" in plain:
+        out.append("Lean: [lsernau/grh-lean](https://github.com/lsernau/grh-lean)")
+    if not any("TauCeti" in o for o in out) and "TauCeti" in plain:
+        out.append("Lean: [TauCeti](https://github.com/TauCetiProject/TauCeti)")
+    for pattern, key, name in NAMED:
+        if re.search(pattern, plain) and not any(key in o for o in out): out.append(name)
+    return out
+
+def source_folder(lib):
+    for f in sorted(os.listdir(lib)):
+        if f.endswith(".agda-lib"):
+            m = re.search(r"^include:\s*(\S+)", open(f"{lib}/{f}", encoding="utf8").read(), re.M)
+            if m: return os.path.normpath(m[1])
+    return "src" if os.path.isdir(f"{lib}/src") else "."
+
+def module_file(lib, src, name):
+    return next((f for e in (".agda", ".lagda", ".lagda.md") for f in [f"{lib}/{src}/{name.replace('.', '/')}{e}"] if os.path.exists(f)), None)
+
+def cells(row):
+    return [c.strip() for c in re.split(r"(?<!\\)\|", row.strip())[1:-1]]
+
+def row_cells(row, width):
+    """An unescaped | in the result does not start a column: escape it."""
+    parts = re.split(r"(?<!\\)\|", row.strip())[1:-1]
+    head, last = parts[0], parts[-1:] if width == 3 else []
+    return [c.strip() for c in [head, "\\|".join(parts[1:len(parts) - len(last)]), *last]]
+
+def summary(text):
+    """The first paragraph of the first comment, at most about 300 characters, ending at a sentence."""
+    lines = []
+    for l in text.split("\n"):
+        if re.match(r"\s*--(\s|$)", l):
+            c = re.sub(r"^\s*--\s?", "", l).strip()
+            if c or not lines: lines.append(c)
+            else: break
+        elif lines or re.match(r"\s*[\w(]+.*(:|=)", l) and not re.match(r"\s*(open|import|module|private)\b", l): break
+    s = " ".join(x for x in lines if x)
+    s = re.split(r"\s(?:Sources?|References?|Provenance|Port of|Ported from|Direct migration)\b", " " + s)[0].strip()
+    if len(s) > 300:
+        cut = [m.end() for m in re.finditer(r"[.;](?=\s)", s[:300])]
+        s = s[:cut[-1]].rstrip(";") if cut else s[:s.rfind(" ", 0, 300)] + " …"
+    return s.rstrip(":")
+
+def new_row(path, name):
+    text = open(path, encoding="utf8").read()
+    r = subprocess.run([AEGLE, "outline", path], capture_output=True, text=True)
+    if r.returncode: return name, None, (r.stderr or r.stdout).strip().split("\n")[0]
+    found = {}
+    for l in r.stdout.split("\n"):
+        m = re.match(r"\s*\d+\s+(?!private\b|module\b)(?:(?:data|record|field|constructor)\s+)?(\S+) : (.+)", l)
+        if m: found.setdefault(m[1], m[2])
+    said = summary(text)
+    if not found and not re.search(r"^\s*(data|record|module _|[^\s-]\S* .*=)", text, re.M): return name, None, None  # only imports
+    comment = "\n".join(l for l in text.split("\n") if re.match(r"\s*--", l))
+    named = [n for n in found if len(n) > 2 and (f"`{n}`" in comment or re.search(rf"(?<!\S){re.escape(n)}(?![\w-])", comment) and re.search(r"[-_≡≤]", n))]
+    plain = [n for n in found if not re.search(r"(Set|Type)( \S+)?$", found[n]) and not re.search(r"example|test", n, re.I)]
+    chosen = named[:4] or plain[-2:] or list(found)[-2:]
+    shown = [f"`{n} : {found[n]}`" if len(found[n]) <= 160 else f"`{n}`" for n in chosen if f"`{n}`" not in said]
+    return name, " ".join(x for x in [said + ("" if not said or said[-1] in ".!?…" else "."), "; ".join(shown)] if x).replace("|", "\\|"), None
+
+def add_missing(lib, src, index, link):
+    listed = subprocess.run(["git", "-c", "core.quotepath=off", "ls-files", src], cwd=lib, capture_output=True, text=True).stdout.split("\n")
+    if not any(listed):
+        listed = [os.path.relpath(f"{d}/{f}", lib) for d, _, fs in os.walk(f"{lib}/{src}") for f in fs if "/_build" not in d]
+    names = {}
+    for f in listed:
+        m = re.match(r"(.+?)\.(agda|lagda|lagda\.md)$", f)
+        if m and os.path.exists(f"{lib}/{f}"): names[os.path.relpath(m[1], src).replace("/", ".")] = f
+    text = open(index, encoding="utf8").read() if os.path.exists(index) else START
+    cited = set(re.findall(r"\]\([^)]*?" + re.escape(src) + r"/([^)]+?)\.l?agda(?:\.md)?\)", text)) | {n.replace(".", "/") for n in re.findall(r"^\| *`([^`]+)`", text, re.M)}
+    todo = [(f"{lib}/{f}", n) for n, f in names.items() if n.replace(".", "/") not in cited and not re.search(r"(Examples?|Checks?|Tests?|Runs?)$", n)]
+    with ThreadPoolExecutor(8) as pool:
+        rows = sorted(pool.map(lambda x: new_row(*x), todo), key=lambda x: x[0])
+    failed = [f"{n}: {e}" for n, _, e in rows if e]
+    rows = [(n, c) for n, c, e in rows if c is not None]
+    groups = {}
+    for name, cell in rows: groups.setdefault(name.split(".")[0], []).append((name, cell))
+    extra = text != START
+    if extra and rows and "## Further modules" not in text: text = text.rstrip("\n") + "\n\n## Further modules\n"
+    for g, rs in groups.items():
+        text = text.rstrip("\n") + f"\n\n{'###' if extra else '##'} {g}\n\n| Module | Result |\n|---|---|\n"
+        text += "".join(f"| [`{n}`]({link}{names[n]}) | {c} |\n" for n, c in rs)
+    os.makedirs(os.path.dirname(os.path.abspath(index)), exist_ok=True)
+    open(index, "w", encoding="utf8").write(text)
+    return len(rows), failed
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--output", help="write this file; only for a single library")
+    p.add_argument("library", nargs="+")
+    a = p.parse_args()
+    if a.output and len(a.library) > 1: p.error("--output takes one library")
+    for lib in a.library:
+        lib = lib.rstrip("/"); src = source_folder(lib)
+        index = a.output or f"{lib}/docs/THEOREM-INDEX.md"
+        link = "" if a.output else "../"
+        added, failed = add_missing(lib, src, index, link)
+        lines, out, rows, filled, odd = open(index, encoding="utf8").read().split("\n"), [], 0, 0, []
+        look_up(n for l in lines for m in re.findall(r"`([^`]+)`", cells(l)[0] if l.startswith("| ") and cells(l) else "")
+                for f in [module_file(lib, src, m)] if f for n, *_ in lean_names(open(f, encoding="utf8").read()))
+        table = False
+        for i, l in enumerate(lines):
+            if l.startswith("|") and i + 1 < len(lines) and re.match(r"\|\s*:?-", lines[i + 1]):
+                head = cells(l); table = head[0] == "Module"; width = 2 if head[-1] != "Origin" else 3
+                table = table and len(head) == width
+                if table: out.append("| " + " | ".join(head[:2]) + " | Origin |"); continue
+            if table and re.match(r"\|\s*:?-", l): out.append("|---|---|---|"); continue
+            if table and l.startswith("|"):
+                c = row_cells(l, width)
+                if len(c) != width: odd.append(i + 1); out.append(l); continue
+                files = [module_file(lib, src, n) for n in re.findall(r"`([^`]+)`", c[0])]
+                got = []
+                for f in filter(None, files):
+                    got += [o for o in origins(f) if o.split("](")[0] not in [g.split("](")[0] for g in got]]
+                rows += 1; filled += bool(got)
+                out.append(f"| {c[0]} | {c[1]} | {'; '.join(got)} |"); continue
+            if not l.startswith("|"): table = False
+            out.append(l)
+        text = "\n".join(out)
+        if NOTE not in text:
+            at = text.find("\n## "); at = at if at >= 0 else text.find("\n| ")
+            text = text[:at].rstrip("\n") + "\n\n" + NOTE + "\n" + text[at:]
+        open(index, "w", encoding="utf8").write(text)
+        print(f"{os.path.basename(os.path.abspath(lib))}: {added} rows added, {filled} of {rows} rows have an origin" + (f"; not understood, lines {odd}" if odd else ""))
+        for f in failed: print("  no row:", f)
+
+if __name__ == "__main__":
+    main()
