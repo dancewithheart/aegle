@@ -17,6 +17,8 @@
 2 rings             polynomial-algebra  Ring.* Algebra.*
 2 rings             linear-algebra      Ring.* Rational.* Algebra.CoprimePower* Algebra.Quadratic* Algebra.LagrangeIdentity*
 2 rings             number-theory       Prime.Domain
+2 rings             linear-algebra      Algebra.RationalOrder
+2 rings             tensor-geometry     Algebra.AMGM Algebra.RationalAMGM
 
 # 3 Elementary structures: residues, valuations, groups, lattices, counting, probability
 3 lattices          linear-algebra      Lattice.*
@@ -31,11 +33,12 @@
 
 # 4 Polynomials and matrices
 4 polynomials       polynomial-algebra  * Algebra.Polynomial.*
-4 matrices          linear-algebra      Matrix.*
+4 matrices          linear-algebra      Matrix.* Algebra.Alternating
 4 matrices          tensor-geometry     Matrix.*
 
-# 5 Linear algebra over fields
+# 5 Linear algebra over fields; words over a finite alphabet
 5 linear-algebra    linear-algebra      * LinearAlgebra.* Semilinear.* Counting.*
+5 words             tensor-geometry     Word.*
 
 # 6 Presentations of modules
 6 presentations     linear-algebra      Freyd.*
