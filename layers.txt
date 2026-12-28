@@ -170,3 +170,51 @@
 12 fermat           fermat              *
 12 coding           coding-theory       *
 12 unsorted         tensor-geometry     *
+
+# Moved from tensor-geometry on 28 December 2026
+1 finite-sums       linear-algebra      Finite.*
+1 finite-sums       module-theory       Fin.* Finite.*
+2 inequalities      linear-algebra      Arithmetic.AbelMajorization Arithmetic.ConvexFunctional Arithmetic.GeometricRankGap Arithmetic.HeightCalculus
+2 inequalities      linear-algebra      Arithmetic.Legendre Arithmetic.Majorization* Arithmetic.OverheadElim Arithmetic.SortedConcat
+2 inequalities      module-theory       Arithmetic.TailCount Arithmetic.WeightedCutoff
+2 rings             linear-algebra      Algebra.AMGM Algebra.RationalAMGM Arithmetic.IntegerRational
+3 counting          linear-algebra      Arithmetic.AdditiveBox Arithmetic.FibreComposition Arithmetic.FinProductPower Arithmetic.Increasing*
+3 counting          linear-algebra      Arithmetic.PolyAbsorb
+3 counting          module-theory       Arithmetic.Positions
+3 groups            linear-algebra      Group.*
+3 groups            module-theory       Group.*
+3 lattices          module-theory       Lattice.*
+3 ordered-numbers   linear-algebra      Arithmetic.RatioCore
+3 ordered-numbers   module-theory       Arithmetic.Rational*
+3 relations         module-theory       Relation.*
+3 valuations        linear-algebra      Arithmetic.CRTBudget Arithmetic.MinorExponent
+3 valuations        module-theory       Arithmetic.Local*
+3 valuations        number-theory       Arithmetic.FinPrimeField* Arithmetic.ModPHom Arithmetic.Prime*
+4 matrices          linear-algebra      Arithmetic.CompoundTriangular Arithmetic.ExteriorSquare* Arithmetic.Hankel* Arithmetic.ModPMatrix
+4 matrices          linear-algebra      Arithmetic.PluckerExchange Arithmetic.RationalDeterminant Arithmetic.Triangular*
+4 matrices          module-theory       Arithmetic.DeterminantGrading Arithmetic.DeterminantRowPower Matrix.*
+4 polynomials       linear-algebra      Arithmetic.FunctionBasis Arithmetic.RationalScalarSupply
+4 polynomials       module-theory       Arithmetic.Truncated*
+5 linear-algebra    linear-algebra      Matrix.RankDefect.KroneckerRank Matrix.RankDefect.Rank Matrix.SplitIdempotentField
+5 linear-algebra    linear-algebra      Matrix.SplitIdempotentFiniteField
+5 linear-algebra    module-theory       Arithmetic.Flush* Arithmetic.LocalCauchyBinet
+6 presentations     linear-algebra      Presentation.*
+6 presentations     module-theory       Presentation.*
+7 smith-form        linear-algebra      Arithmetic.BaseChangeIntrinsic Arithmetic.CRTLoss Arithmetic.Defect* Arithmetic.Diagonal*
+7 smith-form        linear-algebra      Arithmetic.FibreIntersection Arithmetic.Graded* Arithmetic.Index* Arithmetic.IntegerDenominatorClearing
+7 smith-form        linear-algebra      Arithmetic.IntegerKernelBasis Arithmetic.IntegerKernelCertificate Arithmetic.IntegerTransport
+7 smith-form        linear-algebra      Arithmetic.Intersection* Arithmetic.KernelBasis Arithmetic.KernelDimension Arithmetic.Matrix*
+7 smith-form        linear-algebra      Arithmetic.Minor* Arithmetic.Modular* Arithmetic.Nullity* Arithmetic.PairedContent* Arithmetic.PrimeBudget
+7 smith-form        linear-algebra      Arithmetic.PrimeDefect* Arithmetic.PrimePowerImage Arithmetic.Primitive* Arithmetic.Profile*
+7 smith-form        linear-algebra      Arithmetic.RelativePositionMatrixBridge Arithmetic.RelativePositionSingular
+7 smith-form        linear-algebra      Arithmetic.RelativePositionTriangle Arithmetic.Residue* Arithmetic.RetainedDimension Arithmetic.Saturation*
+7 smith-form        linear-algebra      Arithmetic.Scalar* Arithmetic.ShtukaBudget Arithmetic.ShtukaExact Arithmetic.Smith* Arithmetic.SpanSplit
+7 smith-form        linear-algebra      Arithmetic.SumIndependence Arithmetic.Symbolic* Arithmetic.Torsion* Arithmetic.TypeSandwich
+7 smith-form        linear-algebra      Arithmetic.Unimodular* Matrix.IdempotentSplittingInteger Matrix.RankFactorization Matrix.SplitIdempotentSmith
+7 smith-form        module-theory       Arithmetic.Adelic* Arithmetic.CovolumePositive Arithmetic.Determinant* Arithmetic.Diagonal*
+7 smith-form        module-theory       Arithmetic.Domination* Arithmetic.Hall* Arithmetic.Intersection* Arithmetic.Matching
+7 smith-form        module-theory       Arithmetic.MatchingInjection Arithmetic.Minor* Arithmetic.Modular* Arithmetic.PairedContent*
+7 smith-form        module-theory       Arithmetic.Profile* Arithmetic.Relative* Arithmetic.Smith* Arithmetic.TensorType Arithmetic.WeightedKernel
+7 smith-form        module-theory       Matrix.DeterminantDivisibility
+8 module-theory     module-theory       Algebra.* Matrix.BorderedMinor
+8 slopes            module-theory       HN.* Stuhler.*
