@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Find pairs of modules that develop the same mathematics under different names. Uses the index; no Agda run.
+#
+#   same-ingredients              the best 25 pairs of our libraries
+#   same-ingredients TEXT [N]     the best N pairs in which one module name contains TEXT
+#   same-ingredients --statements [TEXT] [N]   single statements that occur in three or more modules
+#
+# Two declarations match if they have the same number of arguments, the same head symbol of the result, and
+# mention the same constants, not counting constants that their own module defines. So the names of local
+# definitions, the order of arguments and the direction of an equation do not matter; `repeated-lemmas`
+# needs equal statements. A match is a hint, not a proof: read both files.
+# Known false hits: modules re-exported with `open import … public`, and general/special pairs that
+# already share their proof.
+# Score: rare constants count more, and a match shared by many modules counts less.
+set -euo pipefail
+root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+source "${AEGLE_ACTIVE:-$root/generated/active}"
+view=pairs; if [[ ${1-} == --statements ]]; then view=statements; shift; fi
+# Modules whose file is gone are left out: the index may be older than the sources.
+exec 3< <(cd "$root/.." && for l in agda-*/src; do find "$l" -name '*.agda' | sed 's|/src/|;|; s|\.agda$||; s|/|.|g'; done)
+psql "$DATABASE_URL" -XqAt -v view=$view -v text="${1-}" -v n="${2:-25}" <<'SQL'
+set statement_timeout = '100s'; set work_mem = '256MB'; set jit = off;
+create temp table d as
+  select id, split_part(source_module, ';', 1) lib, split_part(source_module, ';', 2) m,
+    substring(canonical_name, '[^.]*$') name, position, arity, coalesce(regexp_replace(result_head_top, '^.*;', ''), '') head, constants
+  from library_items
+  where copy_of is null and kind = 'Function' and constants is not null and source_module is not null
+    and split_part(source_module, ';', 1) like 'agda-%'
+    and split_part(source_module, ';', 1) not in ('agda-unimath', 'agda-categories', 'agda-algebras', 'agda-builtins', 'agda-hott',
+      'agda-hqc', 'agda-lattice-commitments', 'agda-smallwood', 'agda-sumcheck', 'agda-hash-signatures')
+    and source_module !~ '(Example|Everything|;Math\.)';
+create temp table files (file text);
+\copy files from '/dev/fd/3'
+delete from d where lib || ';' || m not in (select file from files);
+-- An instantiated module puts all its declarations at one position: not written by hand.
+delete from d using (select m, position from d group by 1, 2 having count(*) > 3) x where d.m = x.m and d.position = x.position;
+create temp table f as
+  select d.*, (select array_agg(c order by c) from unnest(constants) c where not starts_with(c, d.m || '.')) k from d;
+delete from f where k is null or cardinality(k) < 4;
+update f set head = '(own)' where starts_with(head, m || '.');
+create temp table w as select c, ln((select count(*) from f)::float / count(*)) w from f, unnest(k) c group by c;
+create temp table g as
+  select row_number() over () g, k, arity, head, count(distinct m) modules,
+    (select sum(w) from unnest(k) c join w using (c)) weight
+  from f group by k, arity, head having count(distinct m) between 2 and 12;
+create temp table s as
+  select g, m, min(lib) lib, string_agg(distinct name, ', ') names, weight / (modules - 1) score
+  from g join f using (k, arity, head) group by g, m, weight, modules;
+analyze s;
+select :'view' = 'statements' as statements \gset
+\if :statements
+select format(E'%s  %s modules\n%s\n', round((max(score) * (count(*) - 1) * (count(*) - 1))::numeric), count(*),
+    string_agg(format('  %s %s: %s', lib, m, left(names, 100)), E'\n' order by lib, m))
+  from s group by g having count(*) > 2 and bool_or(:'text' = '' or m like '%' || :'text' || '%')
+  order by max(score) * (count(*) - 1) * (count(*) - 1) desc limit :n;
+\quit
+\endif
+select format(E'%s  %s statements\n  %s %s: %s\n  %s %s: %s\n', round(sum(a.score)::numeric), count(*),
+    a.lib, a.m, left(string_agg(a.names, ' | ' order by a.score desc), 200),
+    b.lib, b.m, left(string_agg(b.names, ' | ' order by a.score desc), 200))
+  from s a join s b on a.g = b.g and a.m < b.m
+  where :'text' = '' or a.m like '%' || :'text' || '%' or b.m like '%' || :'text' || '%'
+  group by a.lib, a.m, b.lib, b.m order by sum(a.score) desc limit :n;
+SQL
