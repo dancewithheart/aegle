@@ -4,7 +4,7 @@
   repeated-lemmas                          the best candidates of all our libraries
   repeated-lemmas MODULE_OR_FILE…          lemmas of these modules that also exist elsewhere
   repeated-lemmas --files                  pairs of files that repeat each other: one parametrised module may replace both
-  repeated-lemmas --library agda-number-theory --limit 40
+  repeated-lemmas --library agda-number-theory --limit 40   (also standard-library-2.4 or agda-unimath)
 
 SAME     equal statements, whatever the names of the lemmas and variables: keep one proof.
 GENERAL  statements that differ in some constants, with alike proofs: prove one lemma for all of them.
@@ -21,6 +21,7 @@ SKIP = {'agda-lattice-commitments', 'agda-hqc'}          # applications: not ref
 def foreign(lib): return lib in FOREIGN or lib.startswith(('standard-library', 'agda-stdlib'))
 
 def folder(lib):
+    if lib == 'agda-unimath': return f"{ROOT}/generated/all-repos/unimath/src"      # the indexed copy
     if lib.startswith('standard-library'): return os.path.expanduser('~/agda-stdlib/src')
     return f"{RESEARCH}/{lib}/src"
 
@@ -29,8 +30,13 @@ def source(lib, module):
     parts = module.split('.')
     for n in range(len(parts), 0, -1):                   # the last names may be modules inside the file
         path = f"{folder(lib)}/{'/'.join(parts[:n])}.agda"
-        if os.path.exists(path):
+        literate = not os.path.exists(path) and os.path.exists(path.replace('.agda', '.lagda.md'))
+        if literate: path = path.replace('.agda', '.lagda.md')
+        if literate or os.path.exists(path):
             text = open(path, encoding='utf-8').read()
+            if literate:                                 # keep the code blocks, and the line numbers
+                blocks = re.split(r'^```.*$', text, flags=re.M)
+                text = ''.join(p if i % 2 else '\n' * p.count('\n') for i, p in enumerate(blocks))
             return path, re.sub(r'\{-.*?-\}', lambda m: '\n' * m[0].count('\n'), text, flags=re.S).split('\n')
     return None, []
 
@@ -92,7 +98,7 @@ def main():
         group = json.loads(line); members = []
         for m in group['members']:
             if m['library'] in SKIP or 'Example' in m['module']: continue
-            m['foreign'] = foreign(m['library']) or m['module'].startswith('Math.')
+            m['foreign'] = foreign(m['library']) and m['library'] != a.library or m['module'].startswith('Math.')
             members.append(m)
         if not any(not m['foreign'] and hit(m) for m in members) or len(members) > 400: continue
         for m in members:
