@@ -13,7 +13,7 @@ A module imports only its own subject and subjects of lower layers. Any other im
 
 Agda already forbids cycles between modules. The rule also forbids cycles between subjects, so each subject can become a library, and two people can work on two subjects of one layer without waiting for each other.
 
-`unsorted` holds the modules of agda-tensor-geometry whose names do not show a subject (`Arithmetic.*`, `Algebra.*` and others). Imports into it are counted apart, because the module needs a subject before the import can be judged.
+`unsorted` catches modules of agda-tensor-geometry that match no other pattern, such as a new `Arithmetic.*` module. It should stay empty: imports into it are counted apart, because they cannot be judged.
 
 ## Commands
 
@@ -21,7 +21,7 @@ Agda already forbids cycles between modules. The rule also forbids cycles betwee
     tools/layers valuations            # the wrong-way imports of one subject, module by module
     tools/layers --ready valuations    # can it become a library? what it needs, who uses it
     tools/layers --where Matrix.Base   # layer and subject of a module
-    tools/layers --max 213             # exit status 1 if there are more than 213
+    tools/layers --max 509             # exit status 1 if there are more than 509
 
 ## Changing the assignment
 
