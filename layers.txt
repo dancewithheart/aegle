@@ -1,0 +1,62 @@
+# Layers and subjects of our libraries, read by tools/layers. Documentation: LAYERS.md
+#
+#   layer  subject  library  module patterns (* matches anything)
+#
+# The longest matching pattern decides. `*` alone is the default of the library.
+# Rule: a module imports only its own subject and subjects of lower layers.
+# Imports into `unsorted` are counted apart: the imported module needs a subject first.
+
+# 1 Foundations: finite types, finite sums, functional-programming shapes
+1 shapes            refactor-shapes     *
+1 finite-sums       probability         Matrix.*
+1 finite-sums       polynomial-algebra  Algebra.FiniteSum* Fin.* Bits.*
+1 finite-sums       linear-algebra      Fin.* Algebra.OrderedSums* Algebra.RangeSum Algebra.AbelSummation*
+1 finite-sums       tensor-geometry     Finite.* Fin.*
+
+# 2 Rings and elementary number facts
+2 rings             polynomial-algebra  Ring.* Algebra.*
+2 rings             linear-algebra      Ring.* Rational.* Algebra.CoprimePower* Algebra.Quadratic* Algebra.LagrangeIdentity*
+2 rings             number-theory       Prime.Domain
+
+# 3 Elementary structures: residues, valuations, groups, lattices, counting, probability
+3 lattices          linear-algebra      Lattice.*
+3 lattices          tensor-geometry     Lattice.*
+3 counting          combinatorics       *
+3 counting          linear-algebra      Combinatorics.* Asymptotic.*
+3 counting          tensor-geometry     Combinatorics.* Counting.*
+3 modular           number-theory       *
+3 valuations        number-theory       NumberTheory.* Algebra.*
+3 groups            tensor-geometry     Group.*
+3 probability       probability         *
+
+# 4 Polynomials and matrices
+4 polynomials       polynomial-algebra  * Algebra.Polynomial.*
+4 matrices          linear-algebra      Matrix.*
+4 matrices          tensor-geometry     Matrix.*
+
+# 5 Linear algebra over fields
+5 linear-algebra    linear-algebra      * LinearAlgebra.* Semilinear.* Counting.*
+
+# 6 Presentations of modules
+6 presentations     linear-algebra      Freyd.*
+6 presentations     tensor-geometry     Presentation.*
+
+# 7 Smith form and lengths over Euclidean domains
+7 smith-form        linear-algebra      Algebra.* Integer.* Certificate.*
+
+# 8 Subjects, independent of each other
+8 algebraic-numbers linear-algebra      NumberTheory.* Algebra.Golden*
+8 fourier           finite-fourier      *
+8 tensors           linear-algebra      Tensor.*
+8 tensors           tensor-geometry     Tensor.*
+8 module-theory     tensor-geometry     Algebra.*
+8 slopes            tensor-geometry     HN.* Filtration.* Stuhler.*
+8 convex-geometry   tensor-geometry     Arithmetic.Convex* Arithmetic.Polygon* Arithmetic.Planar* Arithmetic.Hull* Arithmetic.Projection* Arithmetic.Clip* Arithmetic.Crofton* Arithmetic.Zonogon* Arithmetic.OrderedDomain* Arithmetic.OrderedGroup*
+8 tableaux          tensor-geometry     Arithmetic.Specht* Arithmetic.Garnir* Arithmetic.Tabloid* Arithmetic.Polytabloid* Arithmetic.Jucys* Arithmetic.Seminormal* Arithmetic.Young* Arithmetic.Standard*
+8 fermions          tensor-geometry     Arithmetic.Fermion* Algebra.Wick*
+
+# 9 Goals: clients of the subjects. `unsorted` holds the modules that have no subject yet
+9 curves            curves              *
+9 fermat            fermat              *
+9 coding            coding-theory       *
+9 unsorted          tensor-geometry     *

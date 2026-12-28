@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Check the imports of our libraries against the layers in layers.txt. Reads sources only; changes nothing.
+
+  layers                     table of subjects, then the number of wrong-way imports between subjects
+  layers SUBJECT             the wrong-way imports of SUBJECT, both directions, module by module
+  layers --ready SUBJECT     can SUBJECT become a library? What it needs from outside, and who uses it
+  layers --where MODULE...   layer and subject of the given modules
+  layers --max N             exit with status 1 if there are more than N wrong-way imports
+
+A wrong-way import goes up (to a higher layer) or sideways (to another subject of the same layer).
+Imports of modules in the subject `unsorted` are counted apart: the imported module needs a subject first.
+Examples and Everything files are left out. Documentation: LAYERS.md
+"""
+import collections, fnmatch, os, re, signal, sys
+
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+ROOT = os.path.dirname(HERE)
+
+
+def read_rules():
+    rules = collections.defaultdict(list)          # library -> [(pattern, subject)]
+    layer = {}
+    for n, line in enumerate(open(f"{HERE}/layers.txt"), 1):
+        words = line.split("#")[0].split()
+        if not words:
+            continue
+        number, subject, library, *patterns = words
+        if layer.setdefault(subject, int(number)) != int(number):
+            sys.exit(f"layers.txt:{n}: {subject} is already in layer {layer[subject]}")
+        rules[library] += [(p, subject) for p in patterns]
+    for r in rules.values():
+        r.sort(key=lambda x: -len(x[0]))
+    return rules, layer
+
+
+def read_modules(rules):
+    subject, library, imports = {}, {}, {}
+    for lib, patterns in rules.items():
+        src = f"{ROOT}/agda-{lib}/src"
+        for folder, subfolders, files in os.walk(src):
+            subfolders[:] = [s for s in subfolders if s != "_build"]
+            for f in files:
+                name = os.path.relpath(f"{folder}/{f}", src)[:-5].replace("/", ".")
+                if not f.endswith(".agda") or re.search(r"(Examples?|^Everything)$", name):
+                    continue
+                text = open(f"{folder}/{f}", encoding="utf8").read()
+                imports[name] = set(re.findall(r"^\s*(?:open\s+)?import\s+([^\s;()]+)", text, re.M)) - {name}
+                library[name] = lib
+                subject[name] = next((s for p, s in patterns if fnmatch.fnmatchcase(name, p)), None)
+                if subject[name] is None:
+                    sys.exit(f"no rule for {lib}: {name}")
+    return subject, library, imports
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] in ("-h", "--help"):
+        return print(__doc__.strip())
+    rules, layer = read_rules()
+    subject, library, imports = read_modules(rules)
+    edges = [(m, i) for m in sorted(imports) for i in sorted(imports[m]) if i in subject]
+    against = [(m, i) for m, i in edges if subject[m] != subject[i] and layer[subject[m]] <= layer[subject[i]]]
+    wrong = [(m, i) for m, i in against if subject[i] != "unsorted"]
+    unsorted = [(m, i) for m, i in against if subject[i] == "unsorted"]
+
+    def known(s):
+        if s not in layer:
+            sys.exit(f"no subject {s}; subjects: {' '.join(layer)}")
+        return s
+
+    if args[:1] == ["--where"]:
+        for m in args[1:]:
+            print(m, *((layer[subject[m]], subject[m], library[m]) if m in subject else ("not found",)))
+    elif args[:1] == ["--max"]:
+        print(f"{len(wrong)} wrong-way imports, {args[1]} allowed")
+        sys.exit(len(wrong) > int(args[1]))
+    elif args[:1] == ["--ready"]:
+        s = known(args[1])
+        mine = [m for m in subject if subject[m] == s]
+        needs = collections.Counter((layer[subject[i]], subject[i]) for m, i in edges if subject[m] == s != subject[i])
+        users = collections.Counter((subject[m], library[m]) for m, i in edges if subject[i] == s != subject[m])
+        bad = sum(1 for m, _ in against if subject[m] == s)
+        print(f"{s}: layer {layer[s]}, {len(mine)} modules, now in", dict(collections.Counter(library[m] for m in mine)))
+        print("needs: ", ", ".join(f"{t} (layer {n}) {c}" for (n, t), c in sorted(needs.items())) or "only the standard library")
+        print("used by:", ", ".join(f"{t} in {l} {c}" for (t, l), c in users.most_common()) or "nobody")
+        print(f"wrong-way imports: {bad}. " + ("Ready." if not bad and len(users) > 1 else "Not ready."))
+    elif args:
+        if args[0].startswith("-") or len(args) > 1:
+            sys.exit(__doc__.strip())
+        s = known(args[0])
+        for title, side in (("imports of", 0), ("imports into", 1)):
+            found = [e for e in wrong if subject[e[side]] == s]
+            print(f"wrong-way {title} {s}: {len(found)}")
+            for m, i in found:
+                print(f"  {m} -> {i}  ({subject[m]} -> {subject[i]})")
+    else:
+        size = collections.Counter(subject.values())
+        out = collections.Counter(subject[m] for m, _ in wrong)
+        users = collections.Counter(subject[i] for m, i in edges if subject[m] != subject[i])
+        print(f"{'layer':5} {'subject':18} {'modules':>7} {'imported from outside':>22} {'wrong-way imports':>18}")
+        for s in sorted(layer, key=lambda s: (layer[s], s)):
+            print(f"{layer[s]:<5} {s:18} {size[s]:7} {users[s]:22} {out[s]:18}")
+        print(f"\n{len(unsorted)} imports from other subjects reach unsorted modules")
+        print(f"{len(wrong)} of {len(edges)} imports go the wrong way:")
+        pairs = collections.Counter((subject[m], subject[i]) for m, i in wrong)
+        for (a, b), c in pairs.most_common():
+            print(f"{c:5}  {a} -> {b}  ({'up' if layer[a] < layer[b] else 'sideways'})")
+
+
+main()
