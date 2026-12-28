@@ -21,7 +21,7 @@ Agda already forbids cycles between modules. The rule also forbids cycles betwee
     tools/layers valuations            # the wrong-way imports of one subject, module by module
     tools/layers --ready valuations    # can it become a library? what it needs, who uses it
     tools/layers --where Matrix.Base   # layer and subject of a module
-    tools/layers --max 509             # exit status 1 if there are more than 509
+    tools/layers --max 478             # exit status 1 if there are more than 509
 
 ## Changing the assignment
 

@@ -72,6 +72,7 @@
 2 inequalities      tensor-geometry     Arithmetic.TemplateRemainder Arithmetic.HighCorrectionProduct Arithmetic.EvenRadixError Arithmetic.SignedDigits Arithmetic.BinarySqueeze
 2 inequalities      tensor-geometry     Arithmetic.TransversePairing Arithmetic.HeightCalculus
 2 inequalities      tensor-geometry     Arithmetic.ConvexFunctional
+2 inequalities      tensor-geometry     Arithmetic.PlacementMotion
 2 rings             tensor-geometry     Arithmetic.IntegerRational
 3 counting          tensor-geometry     Arithmetic.Binomial* Arithmetic.Multinomial Arithmetic.SlotCount Arithmetic.SnakeCounting Arithmetic.TypeCounting* Arithmetic.ClassCount
 3 counting          tensor-geometry     Arithmetic.DecidableCount Arithmetic.FibreComposition Arithmetic.SelectorCount Arithmetic.BaseDigits Arithmetic.DegreeTuples Arithmetic.LevelCount
@@ -85,12 +86,13 @@
 3 groups            tensor-geometry     Arithmetic.SignExchange Arithmetic.Shuffle* Arithmetic.RightTranslationClosed Arithmetic.PermGroupAlgebra Arithmetic.ZActionModule
 3 groups            tensor-geometry     Arithmetic.TorsionFree* Arithmetic.MonotonePermutation Arithmetic.UniqueListPermutation
 3 ordered-numbers   tensor-geometry     Arithmetic.OrderedAbGroup Arithmetic.OrderedOperations Arithmetic.OrderedDomain* Arithmetic.OrderedGroup* Arithmetic.Radical* Arithmetic.Rational*
-3 ordered-numbers   tensor-geometry     Arithmetic.Quadratic* Arithmetic.Sqrt2* Arithmetic.NoInfinitesimals* Arithmetic.NoLengthInTower Arithmetic.Halving
+3 ordered-numbers   tensor-geometry     Arithmetic.Quadratic* Arithmetic.Sqrt2* Arithmetic.NoInfinitesimals* Arithmetic.Halving
 3 ordered-numbers   tensor-geometry     Arithmetic.HalvingRecursion Arithmetic.LogCone* Arithmetic.DirectLimit Arithmetic.FracOrderedGroup Arithmetic.QOrder Arithmetic.PositiveRationalLog
 3 ordered-numbers   tensor-geometry     Arithmetic.NatMultiplesOrder Arithmetic.PrimeRadicands Arithmetic.PrimeRoots Arithmetic.Squarefree Arithmetic.AbsSecondDifference
 3 ordered-numbers   tensor-geometry     Arithmetic.PrimeWeightRank Arithmetic.RatioCore Arithmetic.RatioTest Arithmetic.NoUniversalTower Arithmetic.ChainSpread* Arithmetic.SignSplit*
 3 ordered-numbers   tensor-geometry     Arithmetic.WeightedSum
 3 ordered-numbers   tensor-geometry     Arithmetic.ProductCarrier
+3 ordered-numbers   tensor-geometry     Arithmetic.RationalSquareOrder Arithmetic.OrderedDomainFraction
 3 probability       tensor-geometry     Probability.* Arithmetic.Cube* Arithmetic.GeometricSizing Arithmetic.SubsetSums Arithmetic.HypergeometricChernoff
 3 relations         tensor-geometry     Relation.* Arithmetic.ClosureInstances
 3 valuations        tensor-geometry     Arithmetic.Prime* Arithmetic.IntegerValuation Arithmetic.IntegerFermat Arithmetic.Local* Arithmetic.FinPrimeField* Arithmetic.IntegerModRing
@@ -123,7 +125,8 @@
 8 convex-geometry   tensor-geometry     Arithmetic.PriceLaws1D* Arithmetic.FiniteHullBound Arithmetic.RatHullOf Arithmetic.PerStep Arithmetic.SubFromDiminishing Arithmetic.SignLinkCut
 8 convex-geometry   tensor-geometry     Arithmetic.Intersecting Arithmetic.RadicalLength* Arithmetic.RadicalStrict Arithmetic.RadicalUnion* Arithmetic.QuadraticLength
 8 convex-geometry   tensor-geometry     Arithmetic.CauchySchwarz Arithmetic.FiniteLengthTower Arithmetic.AffineDependence Arithmetic.UnitChord Arithmetic.UnitChain Arithmetic.UnitSort
-8 convex-geometry   tensor-geometry     Arithmetic.OrderedDomainLength Arithmetic.OrderedDomainStrict Arithmetic.NoFiniteAverage Arithmetic.RationalSquareOrder Arithmetic.LexOrder
+8 convex-geometry   tensor-geometry     Arithmetic.OrderedDomainLength Arithmetic.OrderedDomainStrict Arithmetic.NoFiniteAverage Arithmetic.LexOrder
+8 convex-geometry   tensor-geometry     Arithmetic.NoLengthInTower
 8 homology          tensor-geometry     Arithmetic.SubsetComplex* Arithmetic.PairedSimplicial* Arithmetic.PairedTorsion* Arithmetic.RelativeSimplicial* Arithmetic.HomologyTorsion
 8 homology          tensor-geometry     Arithmetic.KunnethLayer Arithmetic.TorLayer Arithmetic.CyclicTor Arithmetic.ExactSequenceSandwich
 8 matrix-bounds     tensor-geometry     Arithmetic.Energy* Arithmetic.RankDrop* Arithmetic.RankLoss* Arithmetic.RankDecayRatio Arithmetic.RankThresholdFamily
@@ -159,6 +162,7 @@
 11 prices           tensor-geometry     Arithmetic.TrianglePrice Arithmetic.TrianglePacking Arithmetic.TriangleSizes Arithmetic.TriangleSelection Arithmetic.SmithRankPrice
 11 prices           tensor-geometry     Arithmetic.PrimeVec* Arithmetic.GeomWiringRad Arithmetic.Spectral* Arithmetic.AdditiveSumBound Arithmetic.UnitPowers Arithmetic.MovingLegs
 11 prices           tensor-geometry     Arithmetic.MaskPrefix Arithmetic.UnitLabelPrefix
+11 prices           tensor-geometry     Arithmetic.CroftonCanonicalFacts Arithmetic.HullDominance Arithmetic.HullDominanceRad Arithmetic.HullDominanceUnconditional Arithmetic.HullInstantiate Arithmetic.HullSectorBound Arithmetic.HullWidthGlue Arithmetic.HullWidthLam Arithmetic.HullForget Arithmetic.HullPrefix
 12 coding           tensor-geometry     Arithmetic.Multiplicity* Arithmetic.Jet* QEC.* ZK.* Arithmetic.MixedRadixJets Arithmetic.HermiteTop
 
 # 12 Goals: clients of the subjects. `unsorted` holds the modules that have no subject yet
