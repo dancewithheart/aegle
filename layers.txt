@@ -33,19 +33,22 @@
 
 # 4 Polynomials and matrices
 4 polynomials       polynomial-algebra  * Algebra.Polynomial.*
-4 matrices          linear-algebra      Matrix.* Algebra.Alternating
+4 matrices          linear-algebra      Matrix.* Algebra.Alternating LinearAlgebra.UnitTriangularInverse
 4 matrices          tensor-geometry     Matrix.*
 
 # 5 Linear algebra over fields; words over a finite alphabet
 5 linear-algebra    linear-algebra      * LinearAlgebra.* Semilinear.* Counting.*
+5 linear-algebra    linear-algebra      Matrix.HankelRank Matrix.Krylov* Matrix.CayleyHamilton* Matrix.Evaluation Matrix.Resultant Matrix.SeriesExpansion Algebra.Polynomial.RecurrenceSynthesis
+5 linear-algebra    tensor-geometry     Matrix.RankDefect.Rank Matrix.RankDefect.KroneckerRank Matrix.SparseFactorRank Matrix.SplitIdempotentField Matrix.SplitIdempotentFiniteField
 5 words             tensor-geometry     Word.*
 
 # 6 Presentations of modules
-6 presentations     linear-algebra      Freyd.*
+6 presentations     linear-algebra      Freyd.* Matrix.RowSpanOrder
 6 presentations     tensor-geometry     Presentation.*
 
 # 7 Smith form and lengths over Euclidean domains
 7 smith-form        linear-algebra      Algebra.* Integer.* Certificate.*
+7 smith-form        tensor-geometry     Matrix.IdempotentSplittingInteger Matrix.SplitIdempotentSmith Matrix.RankFactorization Matrix.DeterminantDivisibility
 
 # 8 Subjects, independent of each other
 8 algebraic-numbers linear-algebra      NumberTheory.* Algebra.Golden*
@@ -53,6 +56,7 @@
 8 tensors           linear-algebra      Tensor.*
 8 tensors           tensor-geometry     Tensor.*
 8 module-theory     tensor-geometry     Algebra.*
+8 module-theory     tensor-geometry     Matrix.BorderedMinor Matrix.MaximalRankCompressionField Matrix.FlushedPreprocessing Matrix.SparseFactorObservation Matrix.SparseFactorPer
 8 slopes            tensor-geometry     HN.* Filtration.* Stuhler.*
 8 convex-geometry   tensor-geometry     Arithmetic.Convex* Arithmetic.Polygon* Arithmetic.Planar* Arithmetic.Hull* Arithmetic.Projection* Arithmetic.Clip* Arithmetic.Crofton* Arithmetic.Zonogon* Arithmetic.OrderedDomain* Arithmetic.OrderedGroup*
 8 tableaux          tensor-geometry     Arithmetic.Specht* Arithmetic.Garnir* Arithmetic.Tabloid* Arithmetic.Polytabloid* Arithmetic.Jucys* Arithmetic.Seminormal* Arithmetic.Young* Arithmetic.Standard*
