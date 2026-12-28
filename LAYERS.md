@@ -9,7 +9,7 @@ agda-math is left out: it is a buffer of ported mathematics, not a library for r
 A module imports only its own subject and subjects of lower layers. Any other import goes the **wrong way**:
 
 - **up**: a matrix module imports a Smith form module;
-- **sideways**: a tableau module imports a tensor module, both in layer 8.
+- **sideways**: a slope module imports a module-theory module, both in layer 8.
 
 Agda already forbids cycles between modules. The rule also forbids cycles between subjects, so each subject can become a library, and two people can work on two subjects of one layer without waiting for each other.
 
@@ -21,7 +21,7 @@ Agda already forbids cycles between modules. The rule also forbids cycles betwee
     tools/layers valuations            # the wrong-way imports of one subject, module by module
     tools/layers --ready valuations    # can it become a library? what it needs, who uses it
     tools/layers --where Matrix.Base   # layer and subject of a module
-    tools/layers --max 450             # exit status 1 if there are more than 450
+    tools/layers --max 323             # exit status 1 if there are more than 323
 
 ## Changing the assignment
 

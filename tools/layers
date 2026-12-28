@@ -42,7 +42,7 @@ def read_modules(rules):
             subfolders[:] = [s for s in subfolders if s != "_build"]
             for f in files:
                 name = os.path.relpath(f"{folder}/{f}", src)[:-5].replace("/", ".")
-                if not f.endswith(".agda") or re.search(r"(Examples?|^Everything$|^ModuleTheory|^ConvexGeometry)$", name):
+                if not f.endswith(".agda") or re.search(r"(Examples?|^Everything$|^ModuleTheory|^ConvexGeometry|^Fermions)$", name):
                     continue
                 text = open(f"{folder}/{f}", encoding="utf8").read()
                 imports[name] = set(re.findall(r"^\s*(?:open\s+)?import\s+([^\s;()]+)", text, re.M)) - {name}

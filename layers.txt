@@ -18,7 +18,6 @@
 2 rings             linear-algebra      Ring.* Rational.* Algebra.CoprimePower* Algebra.Quadratic* Algebra.LagrangeIdentity*
 2 rings             number-theory       Prime.Domain
 2 rings             linear-algebra      Algebra.RationalOrder
-2 rings             tensor-geometry     Algebra.AMGM Algebra.RationalAMGM
 
 # 3 Elementary structures: residues, valuations, groups, lattices, counting, probability
 3 lattices          linear-algebra      Lattice.*
@@ -39,7 +38,7 @@
 # 5 Linear algebra over fields; words over a finite alphabet
 5 linear-algebra    linear-algebra      * LinearAlgebra.* Semilinear.* Counting.*
 5 linear-algebra    linear-algebra      Matrix.HankelRank Matrix.Krylov* Matrix.CayleyHamilton* Matrix.Evaluation Matrix.Resultant Matrix.SeriesExpansion Algebra.Polynomial.RecurrenceSynthesis
-5 linear-algebra    tensor-geometry     Matrix.RankDefect.Rank Matrix.RankDefect.KroneckerRank Matrix.SparseFactorRank Matrix.SplitIdempotentField Matrix.SplitIdempotentFiniteField
+5 linear-algebra    tensor-geometry     Matrix.SparseFactorRank
 5 words             tensor-geometry     Word.*
 
 # 6 Presentations of modules
@@ -48,85 +47,60 @@
 
 # 7 Smith form and lengths over Euclidean domains
 7 smith-form        linear-algebra      Algebra.* Integer.* Certificate.*
-7 smith-form        tensor-geometry     Matrix.IdempotentSplittingInteger Matrix.SplitIdempotentSmith Matrix.RankFactorization Matrix.DeterminantDivisibility
 
-# 8-11 Subjects. Tensors carry restriction (9), tensor networks (10), and prices and fermion counts (11)
+# 8-11 Subjects. Restriction, tableaux and fermions (9) use tensors; tensor networks (10); prices (11)
 8 algebraic-numbers linear-algebra      NumberTheory.* Algebra.Golden*
 8 fourier           finite-fourier      *
 8 tensors           linear-algebra      Tensor.*
 8 tensors           tensor-geometry     Tensor.*
 8 module-theory     tensor-geometry     Algebra.*
-8 module-theory     tensor-geometry     Matrix.BorderedMinor Matrix.MaximalRankCompressionField Matrix.FlushedPreprocessing Matrix.SparseFactorObservation Matrix.SparseFactorPer
+8 module-theory     tensor-geometry     Matrix.MaximalRankCompressionField Matrix.FlushedPreprocessing Matrix.SparseFactorObservation Matrix.SparseFactorPer
 8 slopes            tensor-geometry     HN.* Filtration.* Stuhler.*
-8 convex-geometry   tensor-geometry     Arithmetic.Convex* Arithmetic.Polygon* Arithmetic.Planar* Arithmetic.Hull* Arithmetic.Projection* Arithmetic.Clip* Arithmetic.Crofton* Arithmetic.Zonogon*
-8 tableaux          tensor-geometry     Arithmetic.Specht* Arithmetic.Garnir* Arithmetic.Tabloid* Arithmetic.Polytabloid* Arithmetic.Jucys* Arithmetic.Seminormal* Arithmetic.Young* Arithmetic.Standard*
-11 fermions         tensor-geometry     Arithmetic.Fermion* Algebra.Wick*
+8 convex-geometry   tensor-geometry     Arithmetic.Polygon* Arithmetic.Hull* Arithmetic.Clip* Arithmetic.Crofton* Arithmetic.Zonogon*
+9 tableaux          tensor-geometry     Arithmetic.Specht* Arithmetic.Garnir* Arithmetic.Tabloid* Arithmetic.Polytabloid* Arithmetic.Jucys* Arithmetic.Seminormal* Arithmetic.Young* Arithmetic.Standard*
 
 # Modules of agda-tensor-geometry named Arithmetic.*, sorted by what they prove
-2 inequalities      tensor-geometry     Arithmetic.AbelMajorization Arithmetic.BernoulliInequality Arithmetic.Majorization* Arithmetic.Karamata* Arithmetic.TailCount Arithmetic.SortDominance
-2 inequalities      tensor-geometry     Arithmetic.SortedMerge Arithmetic.SortedConcat Arithmetic.FiniteAverage Arithmetic.FiniteMarkov Arithmetic.MeanBlock Arithmetic.MaxFactorBound
-2 inequalities      tensor-geometry     Arithmetic.DigitConvexity Arithmetic.MidpointGrid Arithmetic.DiscreteChord Arithmetic.DiscreteIVT Arithmetic.ProductPerturbation Arithmetic.Legendre
-2 inequalities      tensor-geometry     Arithmetic.GeometricRankGap Arithmetic.LinearOverhead Arithmetic.OverheadElim Arithmetic.PowerComparison Arithmetic.LargestGroup
-2 inequalities      tensor-geometry     Arithmetic.BudgetedDescent Arithmetic.WindowPartition Arithmetic.WeightedCutoff Arithmetic.CutLagrange Arithmetic.SymCountBound Arithmetic.DegreeSlack
+2 inequalities      tensor-geometry     Arithmetic.Majorization* Arithmetic.Karamata* Arithmetic.SortDominance
+2 inequalities      tensor-geometry     Arithmetic.SortedMerge Arithmetic.FiniteAverage Arithmetic.FiniteMarkov Arithmetic.MeanBlock Arithmetic.MaxFactorBound
+2 inequalities      tensor-geometry     Arithmetic.DigitConvexity Arithmetic.MidpointGrid Arithmetic.DiscreteIVT Arithmetic.ProductPerturbation
+2 inequalities      tensor-geometry     Arithmetic.PowerComparison Arithmetic.LargestGroup
+2 inequalities      tensor-geometry     Arithmetic.BudgetedDescent Arithmetic.WindowPartition Arithmetic.SymCountBound Arithmetic.DegreeSlack
 2 inequalities      tensor-geometry     Arithmetic.UniformDeficit Arithmetic.CorrectionWidth Arithmetic.DenominatorLoss Arithmetic.LowErrorDot Arithmetic.TemplateProduct
 2 inequalities      tensor-geometry     Arithmetic.TemplateRemainder Arithmetic.HighCorrectionProduct Arithmetic.EvenRadixError Arithmetic.SignedDigits Arithmetic.BinarySqueeze
-2 inequalities      tensor-geometry     Arithmetic.TransversePairing Arithmetic.HeightCalculus
-2 inequalities      tensor-geometry     Arithmetic.ConvexFunctional
-2 inequalities      tensor-geometry     Arithmetic.PlacementMotion
-2 rings             tensor-geometry     Arithmetic.IntegerRational
-3 counting          tensor-geometry     Arithmetic.Binomial* Arithmetic.Multinomial Arithmetic.SlotCount Arithmetic.SnakeCounting Arithmetic.TypeCounting* Arithmetic.ClassCount
-3 counting          tensor-geometry     Arithmetic.DecidableCount Arithmetic.FibreComposition Arithmetic.SelectorCount Arithmetic.BaseDigits Arithmetic.DegreeTuples Arithmetic.LevelCount
-3 counting          tensor-geometry     Arithmetic.PowerGrouping Arithmetic.LabelPower Arithmetic.PartitionSum Arithmetic.RangeSumReindex Arithmetic.FinProductPower
-3 counting          tensor-geometry     Arithmetic.ListCardinality Arithmetic.MultisetDifference Arithmetic.ListPermutationSearch Arithmetic.Increasing* Arithmetic.Positions
+2 inequalities      tensor-geometry     Arithmetic.TransversePairing
+3 counting          tensor-geometry     Arithmetic.Binomial* Arithmetic.Multinomial Arithmetic.SlotCount Arithmetic.SnakeCounting Arithmetic.TypeCounting*
+3 counting          tensor-geometry     Arithmetic.DecidableCount Arithmetic.SelectorCount Arithmetic.BaseDigits Arithmetic.DegreeTuples Arithmetic.LevelCount
+3 counting          tensor-geometry     Arithmetic.PowerGrouping Arithmetic.LabelPower Arithmetic.PartitionSum Arithmetic.RangeSumReindex
+3 counting          tensor-geometry     Arithmetic.MultisetDifference Arithmetic.ListPermutationSearch Arithmetic.Increasing*
 3 counting          tensor-geometry     Arithmetic.PositionProducts Arithmetic.PositionSplit Arithmetic.SubsetWord Arithmetic.FrobeniusMultinomial Arithmetic.ResidualDegree
-3 counting          tensor-geometry     Arithmetic.CoefficientSum Arithmetic.AdditiveBox Arithmetic.WordDisjoint Arithmetic.WordMass Arithmetic.WordMismatch Arithmetic.WordClassification
-3 counting          tensor-geometry     Arithmetic.WordCoordinates Arithmetic.OccupationAppend Arithmetic.PolyAbsorb Arithmetic.EnergyCounting
+3 counting          tensor-geometry     Arithmetic.CoefficientSum Arithmetic.WordDisjoint Arithmetic.WordMass Arithmetic.WordMismatch Arithmetic.WordClassification
+3 counting          tensor-geometry     Arithmetic.WordCoordinates
 3 groups            tensor-geometry     Arithmetic.Permutation* Arithmetic.SignedPermutation* Arithmetic.SignedSum* Arithmetic.SignedEndomorphism* Arithmetic.SignedRepresentation
 3 groups            tensor-geometry     Arithmetic.SignedTransposition* Arithmetic.CycleDecomposition Arithmetic.Affine* Arithmetic.FinPermExtension Arithmetic.AdjacentSwap
 3 groups            tensor-geometry     Arithmetic.SignExchange Arithmetic.Shuffle* Arithmetic.RightTranslationClosed Arithmetic.PermGroupAlgebra Arithmetic.ZActionModule
 3 groups            tensor-geometry     Arithmetic.TorsionFree* Arithmetic.MonotonePermutation Arithmetic.UniqueListPermutation
-3 ordered-numbers   tensor-geometry     Arithmetic.OrderedAbGroup Arithmetic.OrderedOperations Arithmetic.OrderedDomain* Arithmetic.OrderedGroup* Arithmetic.Radical* Arithmetic.Rational*
-3 ordered-numbers   tensor-geometry     Arithmetic.Quadratic* Arithmetic.Sqrt2* Arithmetic.NoInfinitesimals* Arithmetic.Halving
-3 ordered-numbers   tensor-geometry     Arithmetic.HalvingRecursion Arithmetic.LogCone* Arithmetic.DirectLimit Arithmetic.FracOrderedGroup Arithmetic.QOrder Arithmetic.PositiveRationalLog
-3 ordered-numbers   tensor-geometry     Arithmetic.NatMultiplesOrder Arithmetic.PrimeRadicands Arithmetic.PrimeRoots Arithmetic.Squarefree Arithmetic.AbsSecondDifference
-3 ordered-numbers   tensor-geometry     Arithmetic.PrimeWeightRank Arithmetic.RatioCore Arithmetic.RatioTest Arithmetic.NoUniversalTower Arithmetic.ChainSpread* Arithmetic.SignSplit*
-3 ordered-numbers   tensor-geometry     Arithmetic.WeightedSum
-3 ordered-numbers   tensor-geometry     Arithmetic.ProductCarrier
-3 ordered-numbers   tensor-geometry     Arithmetic.RationalSquareOrder Arithmetic.OrderedDomainFraction
-3 probability       tensor-geometry     Probability.* Arithmetic.Cube* Arithmetic.GeometricSizing Arithmetic.SubsetSums Arithmetic.HypergeometricChernoff
+3 ordered-numbers   tensor-geometry     Arithmetic.Rational*
+3 probability       tensor-geometry     Arithmetic.Cube*
 3 relations         tensor-geometry     Relation.*
-3 valuations        tensor-geometry     Arithmetic.Prime* Arithmetic.IntegerValuation Arithmetic.IntegerFermat Arithmetic.Local* Arithmetic.FinPrimeField* Arithmetic.IntegerModRing
-3 valuations        tensor-geometry     Arithmetic.ModPHom Arithmetic.IdealQuotient Arithmetic.CRTBudget Arithmetic.MinorExponent
-4 matrices          tensor-geometry     Arithmetic.Hankel* Arithmetic.CompoundTriangular Arithmetic.ExteriorSquare* Arithmetic.Triangular* Arithmetic.PluckerExchange
-4 matrices          tensor-geometry     Arithmetic.DeterminantGrading Arithmetic.DeterminantRowPower Arithmetic.ModPMatrix Arithmetic.RationalDeterminant Arithmetic.BracketStraightening
-4 polynomials       tensor-geometry     Reduction.* Arithmetic.Polynomial* Arithmetic.Vandermonde* Arithmetic.MultilinearVandermonde Arithmetic.RectangularVandermonde
-4 polynomials       tensor-geometry     Arithmetic.ScaledVandermondeColumn Arithmetic.IntegerVandermonde* Arithmetic.IntegerLagrangeBounds Arithmetic.Hermite* Arithmetic.Truncated*
-4 polynomials       tensor-geometry     Arithmetic.DividedDifference Arithmetic.FiniteDifference Arithmetic.HornerSplit Arithmetic.EvalNaturality Arithmetic.HomogeneousSubstitution
-4 polynomials       tensor-geometry     Arithmetic.LeadingProduct Arithmetic.KernelConvolution Arithmetic.EqualitySelector Arithmetic.NodeDenominatorBound Arithmetic.MomentCurveHitting
-4 polynomials       tensor-geometry     Arithmetic.RationalNodes Arithmetic.RationalMomentHitting Arithmetic.RationalScalarSupply Arithmetic.WeightedPolynomial* Arithmetic.FunctionBasis
+3 valuations        tensor-geometry     Arithmetic.Prime* Arithmetic.IntegerValuation Arithmetic.Local* Arithmetic.FinPrimeField*
+3 valuations        tensor-geometry     Arithmetic.IdealQuotient
+4 matrices          tensor-geometry     Arithmetic.Triangular*
+4 matrices          tensor-geometry     Arithmetic.BracketStraightening
+4 polynomials       tensor-geometry     Arithmetic.Polynomial* Arithmetic.Vandermonde* Arithmetic.MultilinearVandermonde Arithmetic.RectangularVandermonde
+4 polynomials       tensor-geometry     Arithmetic.ScaledVandermondeColumn Arithmetic.IntegerVandermonde* Arithmetic.Hermite* Arithmetic.Truncated*
+4 polynomials       tensor-geometry     Arithmetic.HornerSplit Arithmetic.HomogeneousSubstitution
+4 polynomials       tensor-geometry     Arithmetic.LeadingProduct Arithmetic.EqualitySelector Arithmetic.MomentCurveHitting
+4 polynomials       tensor-geometry     Arithmetic.RationalNodes Arithmetic.RationalMomentHitting Arithmetic.WeightedPolynomial*
 4 polynomials       tensor-geometry     Arithmetic.Ramified* Arithmetic.SymmetricPower* Arithmetic.FinPrimeFieldPowerSum
-5 linear-algebra    tensor-geometry     Arithmetic.RationalRank* Arithmetic.RationalProductPower Arithmetic.Biorthogonal* Arithmetic.Joint* Arithmetic.BasisCompletion
-5 linear-algebra    tensor-geometry     Arithmetic.RankInvariance Arithmetic.RankSeparation Arithmetic.RelativeFactorization Arithmetic.Sparse* Arithmetic.ColumnFlush* Arithmetic.Greedy*
-5 linear-algebra    tensor-geometry     Arithmetic.Flush* Arithmetic.BurnsideCertificate Arithmetic.LocalCauchyBinet Arithmetic.IntegerVandermondeHeight
-7 smith-form        tensor-geometry     Arithmetic.Smith* Arithmetic.Saturation* Arithmetic.SaturatedSublattice Arithmetic.Matrix* Arithmetic.Modular* Arithmetic.Scalar* Arithmetic.Residue*
-7 smith-form        tensor-geometry     Arithmetic.Torsion* Arithmetic.Integer* Arithmetic.Primitive* Arithmetic.Unimodular* Arithmetic.Diagonal* Arithmetic.Domination* Arithmetic.Hall*
-7 smith-form        tensor-geometry     Arithmetic.Matching Arithmetic.MatchingInjection Arithmetic.Profile* Arithmetic.Minor* Arithmetic.PrimeDefect* Arithmetic.PrimeBudget
-7 smith-form        tensor-geometry     Arithmetic.PrimePowerImage Arithmetic.Determinant* Arithmetic.Index* Arithmetic.Nullity* Arithmetic.KernelBasis Arithmetic.KernelDimension
-7 smith-form        tensor-geometry     Arithmetic.FibreIntersection Arithmetic.Intersection* Arithmetic.SumIndependence Arithmetic.SpanSplit Arithmetic.Relative* Arithmetic.ShtukaBudget
-7 smith-form        tensor-geometry     Arithmetic.ShtukaExact Arithmetic.Defect* Arithmetic.Adelic* Arithmetic.CRTLoss Arithmetic.CovolumePositive Arithmetic.PairedContent*
-7 smith-form        tensor-geometry     Arithmetic.RetainedDimension Arithmetic.Graded* Arithmetic.TensorType Arithmetic.TypeSandwich Arithmetic.BaseChangeIntrinsic Arithmetic.Symbolic*
-7 smith-form        tensor-geometry     Arithmetic.WeightedKernel
-8 convex-geometry   tensor-geometry     Arithmetic.A6to* Arithmetic.A9* Arithmetic.A10* Arithmetic.Segment* Arithmetic.Edge* Arithmetic.Cut* Arithmetic.Euclid* Arithmetic.W[A-Z]*
-8 convex-geometry   tensor-geometry     Arithmetic.Width* Arithmetic.Point* Arithmetic.FarPoint* Arithmetic.Splitting* Arithmetic.Triple* Arithmetic.Open* Arithmetic.Circle*
-8 convex-geometry   tensor-geometry     Arithmetic.Parallel* Arithmetic.Angular* Arithmetic.Upper* Arithmetic.Orientation Arithmetic.Collinear* Arithmetic.LineBetween Arithmetic.Barycentric*
-8 convex-geometry   tensor-geometry     Arithmetic.Separation* Arithmetic.Caratheodory Arithmetic.Seam* Arithmetic.Support* Arithmetic.Hexagon* Arithmetic.Walk* Arithmetic.Weighted*
-8 convex-geometry   tensor-geometry     Arithmetic.Directional* Arithmetic.Farkas* Arithmetic.Path* Arithmetic.List* Arithmetic.Mask* Arithmetic.TwoPointConv Arithmetic.LenStr
-8 convex-geometry   tensor-geometry     Arithmetic.Length* Arithmetic.L1Length Arithmetic.LInfIdentity Arithmetic.Zonal* Arithmetic.EarClip Arithmetic.NodeGeomWidth Arithmetic.ColOffHexProof
-8 convex-geometry   tensor-geometry     Arithmetic.PriceLaws1D* Arithmetic.FiniteHullBound Arithmetic.RatHullOf Arithmetic.PerStep Arithmetic.SubFromDiminishing Arithmetic.SignLinkCut
-8 convex-geometry   tensor-geometry     Arithmetic.Intersecting Arithmetic.RadicalLength* Arithmetic.RadicalStrict Arithmetic.RadicalUnion* Arithmetic.QuadraticLength
-8 convex-geometry   tensor-geometry     Arithmetic.CauchySchwarz Arithmetic.FiniteLengthTower Arithmetic.AffineDependence Arithmetic.UnitChord Arithmetic.UnitChain Arithmetic.UnitSort
-8 convex-geometry   tensor-geometry     Arithmetic.OrderedDomainLength Arithmetic.OrderedDomainStrict Arithmetic.NoFiniteAverage Arithmetic.LexOrder
-8 convex-geometry   tensor-geometry     Arithmetic.NoLengthInTower
+5 linear-algebra    tensor-geometry     Arithmetic.Greedy*
+7 smith-form        tensor-geometry     Arithmetic.Smith* Arithmetic.SaturatedSublattice Arithmetic.Modular*
+7 smith-form        tensor-geometry     Arithmetic.Torsion* Arithmetic.Integer* Arithmetic.Diagonal*
+7 smith-form        tensor-geometry     Arithmetic.Relative*
+7 smith-form        tensor-geometry     Arithmetic.PairedContent*
+8 convex-geometry   tensor-geometry     Arithmetic.A10* Arithmetic.Cut* Arithmetic.Euclid*
+8 convex-geometry   tensor-geometry     Arithmetic.Width* Arithmetic.Point* Arithmetic.FarPoint* Arithmetic.Circle*
+8 convex-geometry   tensor-geometry     Arithmetic.Weighted*
+8 convex-geometry   tensor-geometry     Arithmetic.Path* Arithmetic.List* Arithmetic.Mask*
 8 homology          tensor-geometry     Arithmetic.SubsetComplex* Arithmetic.PairedSimplicial* Arithmetic.PairedTorsion* Arithmetic.RelativeSimplicial* Arithmetic.HomologyTorsion
 8 homology          tensor-geometry     Arithmetic.KunnethLayer Arithmetic.TorLayer Arithmetic.CyclicTor Arithmetic.ExactSequenceSandwich
 8 matrix-bounds     tensor-geometry     Arithmetic.Energy* Arithmetic.RankDrop* Arithmetic.RankLoss* Arithmetic.RankDecayRatio Arithmetic.RankThresholdFamily
@@ -134,26 +108,23 @@
 8 matrix-bounds     tensor-geometry     Arithmetic.SharedBlockEnergy Arithmetic.ExteriorScore
 8 slopes            tensor-geometry     Arithmetic.HN* Arithmetic.EuclideanSlope Arithmetic.IrreducibleSemistable
 8 submodularity     tensor-geometry     Arithmetic.Valuated* Optimize.* Arithmetic.Layer* Arithmetic.WeightedBasis*
-8 tableaux          tensor-geometry     Arithmetic.Column* Arithmetic.GrowthPath* Arithmetic.Skew* Arithmetic.Aitken* Arithmetic.SYT* Arithmetic.Rectang* Arithmetic.Tableau*
-8 tableaux          tensor-geometry     Arithmetic.Content* Arithmetic.BeltRelation Arithmetic.Straighten* Arithmetic.RowDescent Arithmetic.SortedListLexSmaller Arithmetic.LatticeWord
-8 tableaux          tensor-geometry     Arithmetic.PrefixLaw Arithmetic.WeightedLabelSum Arithmetic.PathCutting Arithmetic.TriangularEigenvector Arithmetic.PermWordAction
-8 tableaux          tensor-geometry     Arithmetic.PermutationWordSum
+9 tableaux          tensor-geometry     Arithmetic.Column* Arithmetic.GrowthPath* Arithmetic.Skew* Arithmetic.Aitken* Arithmetic.SYT* Arithmetic.Rectang* Arithmetic.Tableau*
+9 tableaux          tensor-geometry     Arithmetic.Content* Arithmetic.BeltRelation Arithmetic.Straighten* Arithmetic.RowDescent Arithmetic.SortedListLexSmaller Arithmetic.LatticeWord
+9 tableaux          tensor-geometry     Arithmetic.PrefixLaw Arithmetic.WeightedLabelSum Arithmetic.PathCutting Arithmetic.TriangularEigenvector Arithmetic.PermWordAction
+9 tableaux          tensor-geometry     Arithmetic.PermutationWordSum
 8 tensors           tensor-geometry     Arithmetic.TensorKronLaws Arithmetic.TensorDirectLaws Arithmetic.TensorDistributivity Arithmetic.LegZip Arithmetic.UnitReindex
 8 tensors           tensor-geometry     Arithmetic.CopyRestriction
-8 witt-vectors      tensor-geometry     Arithmetic.Witt* Arithmetic.BigDwork* Arithmetic.Ghost* Arithmetic.IntegerDwork
 9 restriction       tensor-geometry     Arithmetic.Dyadic* Arithmetic.Bini* Arithmetic.Map* Arithmetic.ActiveSlot* Arithmetic.SingleSlotRestriction Arithmetic.DegreeProfile*
 9 restriction       tensor-geometry     Arithmetic.DegreeScatter Arithmetic.UniqueDegreeAction Arithmetic.ConstantLegExtraction Arithmetic.Tensor* Arithmetic.Multilinear*
-9 restriction       tensor-geometry     Arithmetic.NonzeroTensorPower Arithmetic.Kronecker* Arithmetic.RestrictionPower Arithmetic.Scatter* Arithmetic.Selection* Arithmetic.PartialCopy
-9 restriction       tensor-geometry     Arithmetic.Unit* Arithmetic.Cube222Witness Arithmetic.VanishingLeg Arithmetic.Grouped* Arithmetic.DirectEntry Arithmetic.DirectSumFold
+9 restriction       tensor-geometry     Arithmetic.NonzeroTensorPower Arithmetic.Kronecker* Arithmetic.Scatter* Arithmetic.Selection* Arithmetic.PartialCopy
+9 restriction       tensor-geometry     Arithmetic.Unit* Arithmetic.Grouped* Arithmetic.DirectSumFold
 9 restriction       tensor-geometry     Arithmetic.RationalBini Arithmetic.HeightBounded* Arithmetic.ExchangePrefix Arithmetic.WordAction Arithmetic.WordShuffleProduct Arithmetic.WordScatter
-9 restriction       tensor-geometry     Arithmetic.Triangle* Arithmetic.LabelEnumeration Arithmetic.BinomialPower Arithmetic.BinomialGrouping Arithmetic.AnchorExtension
+9 restriction       tensor-geometry     Arithmetic.Triangle* Arithmetic.BinomialPower Arithmetic.BinomialGrouping Arithmetic.AnchorExtension
 9 restriction       tensor-geometry     Arithmetic.DiagonalTensor Arithmetic.DiagonalRestriction
 10 tensor-networks  tensor-geometry     Arithmetic.CutExtraction* Arithmetic.CutStepMasks Arithmetic.CutStepProducts Arithmetic.CutStepWitness Arithmetic.CutRank Arithmetic.PrefixCutRank
-10 tensor-networks  tensor-geometry     Arithmetic.Pairwise* Arithmetic.BlockContractionVector Arithmetic.SingleColumnExtraction Arithmetic.Crossing* Arithmetic.Sector* Arithmetic.Spider*
+10 tensor-networks   tensor-geometry     Arithmetic.Pairwise* Arithmetic.Crossing* Arithmetic.Sector* Arithmetic.Spider*
 10 tensor-networks  tensor-geometry     Arithmetic.Connected* Arithmetic.Wire* Arithmetic.PayloadSplit Arithmetic.WidthBuckets Arithmetic.StarNoSaving Arithmetic.SliceBridge
-10 tensor-networks  tensor-geometry     Arithmetic.GeneralCutStep Arithmetic.GreedyRank*
-11 fermions         tensor-geometry     Arithmetic.MatchingWeight Arithmetic.Pole* Arithmetic.Tilt* Arithmetic.TupleChernoff Arithmetic.ResidueTupleCount Arithmetic.ResidueDecomposition
-11 fermions         tensor-geometry     Arithmetic.ResidueInjection Arithmetic.DegreeInterior Arithmetic.DegreeBracket Arithmetic.BlockProduct Arithmetic.LemmaBNat Arithmetic.LaurentWeight
+10 tensor-networks   tensor-geometry     Arithmetic.GreedyRank*
 11 prices           tensor-geometry     Arithmetic.Preflat* Arithmetic.Square[A-Z]* Arithmetic.Copy* Arithmetic.RankPrice* Arithmetic.PriceGap* Arithmetic.PricedDegree Arithmetic.Normalized*
 11 prices           tensor-geometry     Arithmetic.DegenerationPrice Arithmetic.Word* Arithmetic.Level* Arithmetic.RationalLevel Arithmetic.Corner* Arithmetic.Placement*
 11 prices           tensor-geometry     Arithmetic.BalancedSumPrice Arithmetic.BalancedTensorSum Arithmetic.DirectSumAdditivity Arithmetic.Two* Arithmetic.DegreePrice
@@ -221,7 +192,6 @@
 
 # Corrected on 28 December 2026: the subject of the statement, not of the module that uses it
 1 finite-sums       module-theory       Algebra.FoldMap Algebra.InterleavedSums
-8 convex-geometry   tensor-geometry     Arithmetic.CrossingEnds Arithmetic.DiminishingFromPair Arithmetic.TriangleExit Arithmetic.ClosureInstances
 8 convex-geometry   tensor-geometry     Arithmetic.CubeSlicing Arithmetic.CubeNormRatio Arithmetic.CubePerturb Arithmetic.CubeRestrict # affine forms on the cube
 8 tensors           tensor-geometry     Arithmetic.CroftonRankAdapter
 9 restriction       tensor-geometry     Arithmetic.ListMapDegeneration
@@ -258,3 +228,23 @@
 9 restriction       convex-geometry     Arithmetic.Triangle*
 11 prices            convex-geometry     Arithmetic.Product*
 12 unsorted          convex-geometry     *
+
+# Moved from agda-tensor-geometry on 28 December 2026: Witt vectors, fermions and their helpers
+8 witt-vectors      module-theory       Arithmetic.Witt* Arithmetic.BigDwork* Arithmetic.Ghost* Arithmetic.IntegerDwork
+3 valuations        module-theory       Arithmetic.BinomialPrimeDivisibility Arithmetic.IntegerFermat Arithmetic.IntegerModRing
+3 counting          module-theory       Arithmetic.ClassCount Arithmetic.LabelEnumeration
+4 polynomials       module-theory       Arithmetic.WeightedPolynomial Arithmetic.FiniteDifference
+3 counting          probability         Arithmetic.EnergyCounting Arithmetic.ListCardinality Arithmetic.SubsetSums Arithmetic.FilteredLength
+3 ordered-numbers   probability         Arithmetic.IntegerAtLeastOne
+9 fermions         fermions            *
+
+# Labels corrected on 28 December 2026.
+# Kernels, cokernels and intersections of matrices need only elimination, not the theory of presentations.
+# Künneth and value homology use complexes of modules; nested lattices are about slopes.
+# Pairwise and single-cut extraction are statements about one tensor. Invariants of word spaces are built from tableaux.
+5 linear-algebra    linear-algebra      Freyd.Presentation Freyd.Cokernel Freyd.Kernel Freyd.RingBridge Freyd.FieldKernel Freyd.RowIntersection Freyd.F2 Freyd.SecondIsomorphism Algebra.F4
+8 module-theory     module-theory       Presentation.ArrangementContraction Presentation.FlatKunnethData Presentation.GradedKunneth* Presentation.ValueHomology*
+8 slopes            module-theory       Presentation.Nested* Presentation.BaseChangeDefect Presentation.LatticePair*Bridge
+8 tensors           tensor-geometry     Arithmetic.PairwiseWitness Arithmetic.PairwiseCount Arithmetic.PairwiseFill Arithmetic.PairwiseFillExact Arithmetic.PairwiseFromRank Arithmetic.GeneralCutStep Arithmetic.SingleColumnExtraction Arithmetic.BlockContractionVector Arithmetic.KroneckerMaps Arithmetic.RestrictionPower Arithmetic.DirectEntry Arithmetic.VanishingLeg Arithmetic.Cube222Witness
+10 tensor-networks   tensor-geometry     Tensor.EPRMaskGrowthGeneral
+9 tableaux          tensor-geometry     Tensor.InvariantReconstruct Tensor.InvariantLeadingWord Tensor.PolytabloidInvariant Tensor.WordFormIntegerCast
