@@ -64,14 +64,14 @@ index Config {..} logger builder = do
   let libConfigs = primLibConfig : libraryConfigs
   -- each library is traversed twice for lower memory residency
   (transparentDefs, moduleOrigins) <-
-    flip foldMap libConfigs \config -> foldLibrarySources config.path do
+    flip foldMap libConfigs \config -> foldLibrarySources logger "collect" config.path do
       (,)
         <$> collectTransparentDefs logger config.transparentDefPolicy
         <*> collectModuleOrigins
   let config = Transl.Config {..}
   builder <-
     foldM
-      ( \builder libConfig -> foldLibrarySources libConfig.path do
+      ( \builder libConfig -> foldLibrarySources logger "index" libConfig.path do
           Foldl.premapM (translate config) do
             Foldl.hoists liftIO (Foldl.duplicateM builder)
       )
@@ -175,8 +175,11 @@ translate config src = withModuleInfo src \modInfo -> do
 --------------------------------------------------------------------------------
 -- Utils
 
-foldLibrarySources :: FilePath -> Foldl.FoldM TCM Source r -> IO r
-foldLibrarySources libPath fold = withCurrentDirectory libPath do
+-- | Fold over the source files of a library. Each file is logged to
+-- @progress.log@ before it is processed, so the last line names the current one.
+foldLibrarySources ::
+  Logger -> T.Text -> FilePath -> Foldl.FoldM TCM Source r -> IO r
+foldLibrarySources logger phase libPath fold = withCurrentDirectory libPath do
   (Right (_, opts), _) <- pure $ runOptM $ parseBackendOptions [] [] defaultOptions
   runTCMTop' do
     setCommandLineOptions =<< addTrustedExecutables opts
@@ -192,7 +195,16 @@ foldLibrarySources libPath fold = withCurrentDirectory libPath do
       liftIO $ sort . map Find.infoPath <$> do
         foldMap (findWithInfo (pure True) (hasAgdaExtension <$> Find.filePath)) paths
 
-    flip Foldl.foldM files $ Foldl.premapM parseFile fold
+    let total = length files
+        progress = logger ! #logName "progress"
+        parseNext (i, file) = do
+          liftIO $ progress $ P.hsep
+            [P.pretty phase, P.pretty i <> "/" <> P.pretty total, P.pretty file]
+          parseFile file
+
+    liftIO $ logger ! defaults $ P.hsep
+      [P.pretty phase, P.pretty libPath, P.parens (P.pretty total P.<+> "files")]
+    Foldl.foldM (Foldl.premapM parseNext fold) (zip [1 :: Int ..] files)
 
 parseFile :: FilePath -> TCM Source
 parseFile file = do

@@ -93,6 +93,8 @@ Index Agda libraries listed in a YAML config file.
 stack exec aegle -- index aegle_config.yaml
 ```
 
+To follow the progress, run `tail -f .aegle-log/progress.log`.
+
 ### Search from the CLI
 
 ```sh
