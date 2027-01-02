@@ -42,8 +42,6 @@ flag llvm
 library
   exposed-modules:
       Aegle.Index
-      Aegle.Index.Failure
-      Aegle.Index.Progress
       Aegle.Index.Statistics
       Aegle.Index.Translate
       Aegle.Index.Translate.Definition
@@ -89,7 +87,6 @@ library
     , deriving-aeson
     , directory
     , filemanip
-    , filepath
     , foldl
     , prettyprinter
     , prettyprinter-ansi-terminal
@@ -142,7 +139,6 @@ test-suite aegle-index-test
     , deriving-aeson
     , directory
     , filemanip
-    , filepath
     , foldl
     , prettyprinter
     , prettyprinter-ansi-terminal
