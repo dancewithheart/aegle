@@ -1,5 +1,4 @@
--- Numerals as they occur in number-theoretic libraries, e.g. the ML-DSA
--- modulus minus two.
+-- A small literal and one too large to expand into unary.
 module Literals where
 
 open import Agda.Builtin.Nat
@@ -10,5 +9,5 @@ data Box : Nat → Set where
 small : Box 3 → Box 3
 small b = b
 
-large : Box 8380415 → Box 8380415
+large : Box 10000000 → Box 10000000
 large b = b

@@ -6,8 +6,8 @@ import Aegle.Database.Backend qualified as DB
 import Aegle.Index qualified as Index
 import Control.Foldl qualified as Foldl
 import Data.List (isInfixOf)
-import Data.Text qualified as T
 import Data.Set qualified as S
+import Data.Text qualified as T
 import Paths_aegle_index (getDataFileName)
 import Test.Tasty
 import Test.Tasty.HUnit
@@ -48,7 +48,7 @@ tests = testGroup "Aegle.Index"
           sigs -> assertFailure $ "unexpected signatures: " <> show sigs
         case signature "large" of
           [sig] -> do
-            assertBool "8380415 is a constant" $ "8380415" `isInfixOf` sig
+            assertBool "10000000 is a constant" $ "10000000" `isInfixOf` sig
             assertBool "the signature is small" $ length sig < 10_000
           sigs -> assertFailure $ "unexpected signatures: " <> show (map (take 200) sigs)
   ]
