@@ -4,7 +4,6 @@ module Aegle.Cli.Index
   )
 where
 
-import Aegle.Cli.Heartbeat
 import Aegle.Cli.LogFiles
 import Aegle.Database.Backend.PostgreSQL
 import Aegle.Index qualified as Index
@@ -35,7 +34,6 @@ data Command = Command
   { connSetting :: Setting,
     configFile :: FilePath,
     enableStatistics :: Bool,
-    heartbeat :: Double,
     logDefinitionTimes :: Bool
   }
 
@@ -45,28 +43,23 @@ index :: Command -> IO ()
 index Command {..} = do
   config <- loadConfigFile configFile
   withIndexLogger \logger -> do
-    logReporter <- progressReporter logger logDefinitionTimes
-    let emitHeartbeat msg = do
-          logger ! #logName "progress" $ pretty msg
-          logger ! defaults $ pretty msg
-    withHeartbeat heartbeat emitHeartbeat \heartbeatReporter -> do
-      let reporter event = logReporter event *> heartbeatReporter event
-      logger ! #logName "progress" $ "Aegle embeds Agda" <+> pretty Index.agdaVersion
-      let statsBuilder =
-            if enableStatistics
-              then Just <$> Foldl.generalize statisticsBuilder
-              else pure Nothing
-          logFailure (failure :: Index.IndexFailure) = do
-            logger ! #logName "progress" $ pretty (displayException failure)
-            throwIO failure
+    reporter <- progressReporter logger logDefinitionTimes
+    logger ! #logName "progress" $ "Aegle embeds Agda" <+> pretty Index.agdaVersion
+    let statsBuilder =
+          if enableStatistics
+            then Just <$> Foldl.generalize statisticsBuilder
+            else pure Nothing
+        logFailure (failure :: Index.IndexFailure) = do
+          logger ! #logName "progress" $ pretty (displayException failure)
+          throwIO failure
 
-      (health, stats) <- handle logFailure $ withConnect connSetting \conn -> do
-        migrate conn
-        Index.index config logger reporter do
-          liftA2 (,) (newDbBuilder conn) statsBuilder
+    (health, stats) <- handle logFailure $ withConnect connSetting \conn -> do
+      migrate conn
+      Index.index config logger reporter do
+        liftA2 (,) (newDbBuilder conn) statsBuilder
 
-      logHealth logger health
-      traverse_ (JSON.encodeFile "stats.json") stats
+    logHealth logger health
+    traverse_ (JSON.encodeFile "stats.json") stats
 
 -- | Write every event to @progress.log@, prefixed with the elapsed time, and
 -- library boundaries to stderr. Definition timings go to @definitions.log@
